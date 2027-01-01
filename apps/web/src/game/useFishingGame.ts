@@ -1927,9 +1927,8 @@ export function useFishingGame(
 
   useEffect(() => {
     const controlOwnsKey = (event: KeyboardEvent, castSpace: boolean) => {
-      if (!(event.target instanceof HTMLElement)) return false;
-      if (event.target.closest("input, textarea, select, [contenteditable]")) return true;
-      return !castSpace && !!event.target.closest("button, a");
+      if (castSpace || !(event.target instanceof HTMLElement)) return false;
+      return !!event.target.closest("button, a, input, textarea, select, [contenteditable]");
     };
     const down = (event: KeyboardEvent) => {
       const castRepeat = event.code === "Space" && event.repeat && castKeyRef.current;

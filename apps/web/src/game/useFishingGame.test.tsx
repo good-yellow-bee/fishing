@@ -2279,7 +2279,8 @@ describe("useFishingGame strike timing", () => {
     expect(step).toHaveBeenLastCalledWith(expect.any(Number), expect.any(Number), true, 0, "normal");
   });
 
-  function focusControl(surface: HTMLElement, tag: "button" | "a") {
+  const controls = ["button", "a", "input", "select", "textarea"] as const;
+  function focusControl(surface: HTMLElement, tag: typeof controls[number]) {
     const control = document.createElement(tag);
     if (tag === "a") control.setAttribute("href", "/book");
     surface.append(control);
@@ -2288,7 +2289,15 @@ describe("useFishingGame strike timing", () => {
     return control;
   }
 
-  it.each(["button", "a"] as const)("releases a Space cast after focus moves to <%s>", (tag) => {
+  it.each(controls)("leaves Space pressed on a focused <%s> to the control", (tag) => {
+    const control = focusControl(mount(), tag);
+    const down = new KeyboardEvent("keydown", { code: "Space", bubbles: true, cancelable: true });
+    act(() => control.dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(false);
+    expect(phase()).toBe("idle:none");
+  });
+
+  it.each(controls)("releases a Space cast after focus moves to <%s>", (tag) => {
     const surface = mount();
     const space = { code: "Space", bubbles: true, cancelable: true };
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", space)));
