@@ -1940,6 +1940,11 @@ describe("useFishingGame strike timing", () => {
     }
   });
 
+  function frame(ms: number) {
+    now += ms;
+    act(() => frames.at(-1)!(now));
+  }
+
   it.each(["pointer", "key", "toggle"])("pauses the fight clock and releases held controls without blur (%s)", (input) => {
     const surface = mount();
     if (input === "toggle") updateSettings({ reelMode: "toggle" });
@@ -1951,10 +1956,6 @@ describe("useFishingGame strike timing", () => {
         act(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" })));
       }
       act(() => surface.querySelector("[data-steer]")!.dispatchEvent(pointer("pointerdown", 2)));
-      const frame = (ms: number) => {
-        now += ms;
-        act(() => frames.at(-1)!(now));
-      };
       step.mockReturnValueOnce("fighting");
       frame(16);
       expect(step).toHaveBeenLastCalledWith(516, 0.016, true, -1, "normal");
@@ -1989,13 +1990,9 @@ describe("useFishingGame strike timing", () => {
     const result = vi.mocked(makeFight).mock.results.at(-1);
     if (result?.type !== "return") throw new Error("Expected a fight at the net");
     const runtime = result.value;
-    const frame = (ms: number) => {
-      now += ms;
-      act(() => frames.at(-1)!(now));
-    };
     if (headUp) frame(real.NET_HEAD_EVERY_MS - real.NET_HEAD_MS + 50);
     expect(runtime.sim.netHead).toBe(headUp);
-    return { surface, runtime, frame };
+    return { surface, runtime };
   }
 
   it("counts a new strike on the first frame back with the fish's head up at the net", async () => {
@@ -2101,7 +2098,7 @@ describe("useFishingGame strike timing", () => {
     it("ignores a second finger on water at the net but takes a new tap while steering", async () => {
       updateSettings({ reelMode });
       const strike = new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 2, isPrimary: true });
-      const { surface, frame, runtime } = await atNet(false, strike);
+      const { surface, runtime } = await atNet(false, strike);
       touch(surface, 3);
       touch(window, 3, "pointerup");
       frame(50);
@@ -2117,7 +2114,7 @@ describe("useFishingGame strike timing", () => {
 
     it("drops only the active pair's net strike, ignoring a third finger on water", async () => {
       updateSettings({ reelMode });
-      const { surface, frame, runtime } = await atNet(false);
+      const { surface, runtime } = await atNet(false);
       act(() => window.dispatchEvent(pointer("pointerup")));
       touch(surface, 2);
       touch(surface.querySelector("[data-steer]")!, 3);
@@ -2131,7 +2128,7 @@ describe("useFishingGame strike timing", () => {
 
     it("keeps a completed net tap when a later pair is cancelled", async () => {
       updateSettings({ reelMode });
-      const { surface, frame } = await atNet();
+      const { surface } = await atNet();
       act(() => window.dispatchEvent(pointer("pointerup")));
       touch(surface.querySelector("[data-steer]")!, 2);
       touch(surface, 3);
@@ -2174,7 +2171,7 @@ describe("useFishingGame strike timing", () => {
     }
 
     it.each(inputs)("lands on a 32 ms %s tap at 20 fps", async (input) => {
-      const { surface, frame } = await releaseAtNet();
+      const { surface } = await releaseAtNet();
       frame(50);
       tap(surface, input);
       frame(10);
@@ -2182,14 +2179,14 @@ describe("useFishingGame strike timing", () => {
     });
 
     it("counts a release and new press before the next frame", async () => {
-      const { surface, frame } = await releaseAtNet();
+      const { surface } = await releaseAtNet();
       act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
       frame(50);
       expect(phase()).toBe("result:landed");
     });
 
     it.each(inputs)("counts one miss on a 32 ms %s tap just after reaching the net", async (input) => {
-      const { surface, runtime, frame } = await releaseAtNet(false);
+      const { surface, runtime } = await releaseAtNet(false);
       tap(surface, input);
       frame(10);
       expect(runtime.sim.netting).toBe(false);
@@ -2203,7 +2200,7 @@ describe("useFishingGame strike timing", () => {
     });
 
     it.each(["pointercancel", "blur", "hidden", "background input"])("discards a strike on %s", async (reason) => {
-      const { surface, frame } = await releaseAtNet();
+      const { surface } = await releaseAtNet();
       frame(50);
       act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
       if (reason === "hidden" || reason === "background input") {
@@ -2218,7 +2215,7 @@ describe("useFishingGame strike timing", () => {
     });
 
     it("keeps a completed tap when the next press with the same pointer is cancelled", async () => {
-      const { surface, frame } = await releaseAtNet();
+      const { surface } = await releaseAtNet();
       act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
       act(() => window.dispatchEvent(pointer("pointerup", 2)));
       act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
@@ -2240,8 +2237,7 @@ describe("useFishingGame strike timing", () => {
     vi.mocked(fx.reel).mockClear();
     act(() => surface.dispatchEvent(pointer("pointerdown", 3)));
     step.mockReturnValueOnce("fighting");
-    now += 16;
-    act(() => frames.at(-1)!(now));
+    frame(16);
     expect(fx.reel).toHaveBeenCalledOnce();
   });
 
@@ -2314,8 +2310,7 @@ describe("useFishingGame strike timing", () => {
     act(() => vi.advanceTimersByTime(2_201));
     const checkFrame = (reeling: boolean) => {
       step.mockReturnValueOnce("fighting");
-      now += 16;
-      act(() => frames.at(-1)!(now));
+      frame(16);
       expect(step).toHaveBeenLastCalledWith(now, expect.any(Number), reeling, 0, "normal");
     };
     act(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" })));
