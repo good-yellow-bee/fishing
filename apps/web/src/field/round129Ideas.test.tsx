@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createTestRoot, unmountTestRoots } from "./testRoots";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatchEntry, Logbook } from "@stillwater/shared";
@@ -39,7 +39,8 @@ const book: Logbook = {
   catches: [fish("1", 2, 5), fish("2", 3, 6), fish("3", 4, 6, "Northern pike", "Jig"), fish("4", 5, 19, "Northern pike", "Jig"), fish("5", 6, 6, "Perch", "Jig", "east")],
 };
 
-afterEach(() => {
+afterEach(async () => {
+  await unmountTestRoots();
   setLang("en");
   reloadLang();
   vi.useRealTimers();
@@ -56,7 +57,7 @@ const draw = async (url: string, stored = new Map<string, string>()) => {
   const box = document.createElement("div");
   document.body.append(box);
   await act(async () => {
-    createRoot(box).render(
+    createTestRoot(box).render(
       <MemoryRouter initialEntries={[url]}>
         <LogbookProvider>
           <Routes>
@@ -113,7 +114,7 @@ describe("round 129 ideas: catch pages", () => {
     expect((await draw("/spots/gone", merged)).querySelector(".lede")?.textContent).toBe("This water was merged into a water with no name.");
     const hint = (await draw("/merge/east?merge=blank")).querySelector(".field-hint")?.textContent;
     expect(hint).toContain("The water with no name then holds 1 fish and 0 outings.");
-    setLang("pl");
+    await act(async () => setLang("pl"));
     expect(t("This water was merged into a water with no name.")).toBe("To łowisko połączono z łowiskiem bez nazwy.");
     expect(t("From a water with no name:")).toBe("Z łowiska bez nazwy:");
   });

@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createTestRoot, unmountTestRoots } from "./testRoots";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import type { CatchEntry, Logbook, Spot, Trip } from "@stillwater/shared";
 import { TripPage } from "./TripPages";
@@ -22,7 +22,8 @@ beforeEach(() => {
   vi.setSystemTime(new Date(2026, 9, 22, 12));
   markFieldNewsSeen();
 });
-afterEach(() => {
+afterEach(async () => {
+  await unmountTestRoots();
   setLang("en");
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -56,7 +57,7 @@ async function outing(id: string): Promise<HTMLElement> {
   const box = document.createElement("div");
   document.body.append(box);
   await act(async () => {
-    createRoot(box).render(
+    createTestRoot(box).render(
       <MemoryRouter initialEntries={[`/trips/${id}`]}>
         <LogbookProvider>
           <TackleProvider>

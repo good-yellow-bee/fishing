@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createTestRoot, unmountTestRoots } from "./testRoots";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatchEntry } from "@stillwater/shared";
@@ -24,7 +24,8 @@ const fish = (id: string, spotId: string, caughtAt: string, species = "Zander", 
   weather: null,
 });
 
-afterEach(() => {
+afterEach(async () => {
+  await unmountTestRoots();
   setLang("en");
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -40,7 +41,7 @@ const draw = async (url: string, spots: ReturnType<typeof spot>[], catches: Catc
   const box = document.createElement("div");
   document.body.append(box);
   await act(async () => {
-    createRoot(box).render(
+    createTestRoot(box).render(
       <MemoryRouter initialEntries={[url]}>
         <LogbookProvider>
           <Routes>
