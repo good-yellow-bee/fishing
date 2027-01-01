@@ -69,13 +69,17 @@ afterEach(() => {
 });
 
 describe("Scene frame order", () => {
-  it("fades a puddle ring as its slot changes and keeps it level with the water", async () => {
-    extend({ Group: THREE.Group, Mesh: THREE.Mesh, InstancedMesh: THREE.InstancedMesh });
+  async function renderScene(element: React.ReactNode) {
     root = createRoot(document.createElement("canvas"));
     await root.configure({ gl, frameloop: "never", size: { width: 1, height: 1, top: 0, left: 0 } });
-    const store = root.render(<Puddles light={1} />);
+    const store = root.render(element);
     await act(async () => {});
-    const { scene, advance } = store.getState();
+    return store.getState();
+  }
+
+  it("fades a puddle ring as its slot changes and keeps it level with the water", async () => {
+    extend({ Group: THREE.Group, Mesh: THREE.Mesh, InstancedMesh: THREE.InstancedMesh });
+    const { scene, advance } = await renderScene(<Puddles light={1} />);
     const group = scene.getObjectByName("puddles");
     const rings = group?.children.find((child) => child instanceof THREE.InstancedMesh);
     const pool = group?.children[3];
@@ -105,11 +109,7 @@ describe("Scene frame order", () => {
 
   it("keeps each dock splash's fade with its position as active drops change slots", async () => {
     extend({ Mesh: THREE.Mesh, InstancedMesh: THREE.InstancedMesh });
-    root = createRoot(document.createElement("canvas"));
-    await root.configure({ gl, frameloop: "never", size: { width: 1, height: 1, top: 0, left: 0 } });
-    const store = root.render(<DockRain light={1} />);
-    await act(async () => {});
-    const { scene, advance } = store.getState();
+    const { scene, advance } = await renderScene(<DockRain light={1} />);
     const rings = scene.children.find((child) => child instanceof THREE.InstancedMesh);
     if (!rings) throw new Error("Missing dock splashes");
     const color = rings.geometry.getAttribute("color");
@@ -136,11 +136,7 @@ describe("Scene frame order", () => {
 
   it("fades the first rain ring before it disappears and restores it on the next splash", async () => {
     extend({ Group: THREE.Group, InstancedMesh: THREE.InstancedMesh });
-    root = createRoot(document.createElement("canvas"));
-    await root.configure({ gl, frameloop: "never", size: { width: 1, height: 1, top: 0, left: 0 } });
-    const store = root.render(<LakeRain light={1} />);
-    await act(async () => {});
-    const { scene, advance } = store.getState();
+    const { scene, advance } = await renderScene(<LakeRain light={1} />);
     const rings = scene.getObjectByName("lake-rain")?.children.find(
       (child) => child instanceof THREE.InstancedMesh && child.geometry instanceof THREE.RingGeometry,
     );
@@ -165,17 +161,13 @@ describe("Scene frame order", () => {
     const { Group, Mesh, InstancedMesh } = THREE;
     extend({ Group, Mesh, InstancedMesh });
     vi.spyOn(HTMLCanvasElement.prototype, "getContext").mockReturnValue(null);
-    root = createRoot(document.createElement("canvas"));
-    await root.configure({ gl, frameloop: "never", size: { width: 1, height: 1, top: 0, left: 0 } });
-    const store = root.render(
+    const { scene } = await renderScene(
       <>
         <SunfishNests bed={makeBedSurface()} bass={false} />
         <SunGlitter discPos={[38, 34, -62]} />
         <MoonRoad discPos={[-28, 30, -50]} strength={1} />
       </>,
     );
-    await act(async () => {});
-    const { scene } = store.getState();
     const sand = scene.getObjectByName("sunfish-nests")!;
     const guards = scene.getObjectByName("nest-guards")!;
     expect(sand.renderOrder).toBeLessThan(guards.renderOrder);

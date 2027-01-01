@@ -231,7 +231,7 @@ import { SNOW_BAND } from "./shoreIce";
 import { duckweedAmount } from "./duckweedBeds";
 import { pollenAmount } from "./pollenDrift";
 import { bankMirrorStrength } from "./mirrorImage";
-import { GLINT_ORDER, SUN_ROAD_FAR, SUN_ROAD_NEAR, roadBands } from "./glintRoad";
+import { GLINT_ORDER, SUN_ROAD_FAR, SUN_ROAD_NEAR, placeGlints, roadBands } from "./glintRoad";
 import { makeStreakTexture } from "./glintStreak";
 import { DRAGONFLY_COUNT, dragonfliesOut, dragonfly } from "./dragonflies";
 import { duckFlush, duckReturn, lastSplash, stepDuck, type DuckState } from "./duckFlush";
@@ -245,7 +245,7 @@ import { fx } from "../fx";
 import { useSettings } from "../settings";
 import { BOAT_DECK, boat, boatPathPoint } from "./boat";
 import { CREEK_BANK, CREEK_HALF_WIDTH, CREEK_ROCKS, creekRibbon, nearCreek } from "./creek";
-import { bedColor, bedHeight, causticStrength, glitterDirection, waterDepthColor, waterHeight, waterHeightWithShoreWeight, surfaceScroll, waterShoreWeight, chopBasis, writeChop } from "./water";
+import { bedColor, bedHeight, causticStrength, waterDepthColor, waterHeight, surfaceScroll, waterShoreWeight, chopBasis, writeChop } from "./water";
 import { DockFrost } from "./DockFrost";
 import { WindowGlow } from "./WindowGlow";
 import { HillHedges } from "./HillHedges";
@@ -512,7 +512,7 @@ export function weatherLook(hour: LakeHour, sky: WeatherSky, moon = 1): WeatherL
   const tint = WEATHER_TINT[sky];
   const night = hour === "night";
   const fog = mute(look.fog, tint.mute, tint.shade);
-  // Scattered light lifts the hills and their shaded hedges together. Low sun needs less, moonlight none.
+  // The hills and their shaded hedges share the same haze.
   const haze = night ? 0 : hour === "day" ? 0.06 : 0.035;
   const sunOut = tint.sun > 0.8;
   const clouds = new THREE.Color(mute(look.clouds, tint.mute, tint.clouds)).lerp(new THREE.Color(fog), tint.haze);
@@ -769,28 +769,7 @@ const SUN_GLINTS = roadBands(
 );
 
 export function placeSunGlints(meshes: (THREE.InstancedMesh | null)[], helper: THREE.Object3D, eye: { x: number; z: number }, discPos: Vec3, t: number) {
-  const dir = glitterDirection(discPos, eye);
-  const across = Math.atan2(-dir.z, dir.x) + Math.PI / 2;
-  for (let i = 0; i < SUN_GLINTS.length; i++) {
-    const mesh = meshes[i];
-    if (!mesh) continue;
-    const glints = SUN_GLINTS[i]!;
-    mesh.count = 0;
-    for (let j = 0; j < glints.length; j++) {
-      const { dist, side, scale, tilt } = glints[j]!;
-      const x = eye.x + dir.x * dist - dir.z * side;
-      const z = eye.z + dir.z * dist + dir.x * side;
-      const shore = waterShoreWeight(x, z);
-      const size = scale * THREE.MathUtils.smoothstep(shore, 0.5, 0.9);
-      if (size === 0) continue;
-      helper.position.set(x, waterHeightWithShoreWeight(x, z, t, shore) + 0.07, z);
-      helper.rotation.set(-Math.PI / 2, 0, across + tilt);
-      helper.scale.setScalar(size);
-      helper.updateMatrix();
-      mesh.setMatrixAt(mesh.count++, helper.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-  }
+  placeGlints(SUN_GLINTS, meshes, helper, eye, discPos, t);
 }
 
 const WING_GEOMETRY = new THREE.BufferGeometry();

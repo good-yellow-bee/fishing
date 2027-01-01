@@ -468,7 +468,8 @@ function FitFov({ phase }: { phase: ScenePhase }) {
   const calm = useReducedMotion();
   useFrame(({ size, clock }, delta) => {
     const frameAspect = size.width / size.height;
-    const target = isFighting(phase) ? fightLiftFor(frameAspect) : 0;
+    const fighting = isFighting(phase);
+    const target = fighting ? fightLiftFor(frameAspect) : 0;
     lift.current = target === 0 || calm ? target : lift.current + (target - lift.current) * (1 - Math.exp(-3 * Math.min(delta, 0.1)));
     const was = shown.current;
     const drop = restDropFor(frameAspect);
@@ -476,12 +477,12 @@ function FitFov({ phase }: { phase: ScenePhase }) {
     let side = 0;
     const landed = phase === "result" && landView.active;
     // Reduced motion still needs a gradual return after a miss, but not after a fight.
-    if (isFighting(phase)) fromBite.current = phase === "hookset";
+    if (fighting) fromBite.current = phase === "hookset";
     if (calm && !fromBite.current) sideWeight.current = landed ? 0 : 1;
     else if (!drop) sideWeight.current = 1;
     else sideWeight.current = sideReturnWeight(sideWeight.current, phase, delta, landed ? landView.age : undefined);
     if (sideWeight.current === 1) fromBite.current = false;
-    if (isFighting(phase)) {
+    if (fighting) {
       if (drop && !calm) side = isFrozen(clock.elapsedTime, fightView.freezeUntil) ? was.side : biteSideStep(was.side, delta);
     } else if (pull > 1e-3 && sideWeight.current > 0) {
       // Measure before projection so last frame's shift cannot feed back into this one.
@@ -1889,7 +1890,7 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
       base.remainingMs = 0;
     } else {
       const { ageMs, remainingMs } = motion;
-      // Waves keep moving during a pause. Hold the frozen height, then ease back to the water.
+      // Hold the fish at its paused height while the waves keep moving.
       if (remainingMs > base.remainingMs) base.offset = 0;
       else if (remainingMs === base.remainingMs) base.offset = base.y - hookedPose.y;
       else base.offset *= remainingMs / base.remainingMs;

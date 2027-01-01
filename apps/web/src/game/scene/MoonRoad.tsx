@@ -4,9 +4,8 @@ import * as THREE from "three";
 import { boat, boatPathPoint } from "./boat";
 import { makeStreakTexture } from "./glintStreak";
 import { MOON_ROAD_BANDS, MOON_ROAD_GLINTS, MOON_GLINTS } from "./moonDisc";
-import { GLINT_ORDER, moonCameraPull, roadBands } from "./glintRoad";
+import { GLINT_ORDER, moonCameraPull, placeGlints, roadBands } from "./glintRoad";
 import { useReducedMotion } from "./reducedMotion";
-import { glitterDirection, waterHeightWithShoreWeight, waterShoreWeight } from "./water";
 
 type Vec3 = [number, number, number];
 type Eye = { x: number; z: number };
@@ -26,27 +25,7 @@ export function followMoonEye(eye: THREE.Vector3, camera: THREE.Camera, delta: n
 }
 
 export function placeMoonGlints(meshes: (THREE.InstancedMesh | null)[], helper: THREE.Object3D, eye: Eye, discPos: Vec3, t: number, hull: Eye) {
-  const dir = glitterDirection(discPos, eye);
-  const across = Math.atan2(-dir.z, dir.x) + Math.PI / 2;
-  for (let i = 0; i < MOON_BANDS.length; i++) {
-    const mesh = meshes[i];
-    if (!mesh) continue;
-    mesh.count = 0;
-    for (const { dist, side, scale, tilt } of MOON_BANDS[i]!) {
-      const x = eye.x + dir.x * dist - dir.z * side;
-      const z = eye.z + dir.z * dist + dir.x * side;
-      const shore = waterShoreWeight(x, z);
-      const clearOfHull = THREE.MathUtils.smoothstep(Math.hypot(x - hull.x, z - hull.z), 1, 2.4);
-      const size = scale * THREE.MathUtils.smoothstep(shore, 0.5, 0.9) * clearOfHull;
-      if (size === 0) continue;
-      helper.position.set(x, waterHeightWithShoreWeight(x, z, t, shore) + 0.07, z);
-      helper.rotation.set(-Math.PI / 2, 0, across + tilt);
-      helper.scale.setScalar(size);
-      helper.updateMatrix();
-      mesh.setMatrixAt(mesh.count++, helper.matrix);
-    }
-    mesh.instanceMatrix.needsUpdate = true;
-  }
+  placeGlints(MOON_BANDS, meshes, helper, eye, discPos, t, hull);
 }
 
 /** A broken silver road of glints from the dock toward the moon, brighter the fuller it is (`strength` 0..1). */
