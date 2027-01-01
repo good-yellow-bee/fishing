@@ -634,8 +634,8 @@ describe("days on the water", () => {
 });
 
 describe("presses carried over from a fight", () => {
-  function pointer(target: Element, type: string, pointerId = 2) {
-    return target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType: "touch", detail: type === "click" ? 1 : 0 }));
+  function pointer(target: Element, type: string, pointerId = 2, pointerType = "touch") {
+    return target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType, detail: type === "click" ? 1 : 0 }));
   }
 
   it("blocks the reel finger while another finger taps the card and clicks Release", async () => {
@@ -659,7 +659,7 @@ describe("presses carried over from a fight", () => {
     expect(releaseCatch).toHaveBeenCalledOnce();
   });
 
-  it("accepts a click without a pointer ID only after a press on the card", async () => {
+  it("accepts only one click without a pointer ID per press on the card", async () => {
     landed.outcome = { kind: "broke", message: "Line snapped" };
     const page = await openDock("/");
     const card = page.querySelector(".toast")!;
@@ -667,7 +667,19 @@ describe("presses carried over from a fight", () => {
     const click = () => again.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
     expect(click()).toBe(false);
     pointer(card, "pointerdown");
-    await act(async () => { expect(click()).toBe(true); });
+    await act(async () => {
+      expect(click()).toBe(true);
+      expect(click()).toBe(false);
+    });
+  });
+
+  it("allows Firefox accessibility actions without a press but blocks carried-over mouse and touch clicks", async () => {
+    landed.outcome = { kind: "broke", message: "Line snapped" };
+    const page = await openDock("/");
+    const again = page.querySelector(".toast button")!;
+    expect(pointer(again, "click", 0, "mouse")).toBe(false);
+    expect(pointer(again, "click", 0, "touch")).toBe(false);
+    await act(async () => { expect(pointer(again, "click", 0, "")).toBe(true); });
   });
 
   it("guards Cast again after a break without blocking clicks from the keyboard or a screen reader", async () => {

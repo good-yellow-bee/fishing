@@ -212,9 +212,15 @@ function ResultPanel(props: ComponentPropsWithoutRef<"div">) {
       onPointerDownCapture={(event) => presses.current.add(event.pointerId)}
       onPointerCancelCapture={(event) => presses.current.delete(event.pointerId)}
       onClickCapture={(event) => {
-        if (event.detail === 0) return; // Keyboard and assistive technology.
-        const id = "pointerId" in event.nativeEvent ? event.nativeEvent.pointerId : undefined;
-        if (typeof id === "number" ? presses.current.delete(id) : presses.current.size > 0) return;
+        const { nativeEvent } = event;
+        // Firefox accessibility actions send detail 1 with an empty pointer type.
+        if (event.detail === 0 || ("pointerType" in nativeEvent && nativeEvent.pointerType === "")) return;
+        if ("pointerId" in nativeEvent && typeof nativeEvent.pointerId === "number") {
+          if (presses.current.delete(nativeEvent.pointerId)) return;
+        } else if (presses.current.size > 0) {
+          presses.current.clear();
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
       }}
