@@ -14,6 +14,7 @@ export const CLEAR_MARGIN = 0.45;
 /** Never pull in closer than this to the angler. */
 export const CLEAR_MIN = 1.6;
 const TREE_FADE = 0.4;
+// Limits in m/s for pulling in ahead of a tree and easing back out.
 const APPROACH_SPEED = 8.9;
 const RETURN_SPEED = 6;
 
@@ -73,6 +74,7 @@ function treeApproach(o: Vec3Like, d: Vec3Like, tree: TreeShape, length: number,
   const side = (x * d.z - z * d.x) / flat;
   // Allow for sideways travel during the pull, only towards this side of the sightline.
   const closing = lateral * Math.sign(side);
+  // Beyond 5 m, allow 1 m of lateral warning per 6 m of extra camera distance.
   const width = Math.max(TREE_FADE, (length - 5) / 6, (length - CLEAR_MIN) * closing / APPROACH_SPEED);
   if (Math.abs(side) >= tree.radius + width) return length;
   const chord = Math.sqrt(Math.max(0, tree.radius * tree.radius - side * side));
@@ -83,12 +85,17 @@ function treeApproach(o: Vec3Like, d: Vec3Like, tree: TreeShape, length: number,
   const top = d.y > 0 ? (tree.top - o.y) / d.y : Infinity;
   const limit = Math.max(CLEAR_MIN, Math.min(near, top) - CLEAR_MARGIN);
   const rise = d.y * (length + CLEAR_MARGIN) + o.y - tree.top;
+  // Allow 7.5 cm per meter of pull. The speed factor saturates at half the approach speed.
   const height = Math.max(TREE_FADE, (length - near) * 0.075, rise * Math.min(1, 2 * speed / APPROACH_SPEED) / flat);
   const weight = Math.min(1, along / TREE_FADE, 1 - (above / height) ** 2, 1 - (Math.abs(side) - tree.radius) / width);
   return limit + (1 - Math.max(0, weight)) * (length - limit);
 }
 
-/** Leave room for the first solid hit even when the approach has barely started. */
+/**
+ * Camera distance in meters from the orbit target toward the free camera, allowing for hills and trees.
+ * currentPull (meters) and delta (seconds) limit the gradual pull-in before a hit. A hit stops the camera immediately.
+ * Motion from the previous target to the current one over delta lets us anticipate a crossing.
+ */
 export function clearDistance(
   from: Vec3Like, to: Vec3Like, hills: readonly HillShape[], trees: readonly TreeShape[],
   currentPull = 0, delta = Infinity, previous: Vec3Like = from,

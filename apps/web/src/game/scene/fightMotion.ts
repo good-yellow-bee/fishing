@@ -414,7 +414,7 @@ export function retrieveWake(pump: number, reeling: boolean, surge: FightSurge) 
 /** Buoy half-width at the fight scale, plus a little air. */
 const LURE_DOCK_PAD = 0.18;
 
-function onDockDeck(x: number, z: number, pad = 0) {
+export function onDockDeck(x: number, z: number, pad = 0) {
   return (
     x >= DOCK_DECK.minX - pad &&
     x <= DOCK_DECK.maxX + pad &&

@@ -14,7 +14,7 @@ export const SUN_ROAD_FAR = 24;
 export const MOON_ROAD_NEAR = 7;
 export const MOON_ROAD_FAR = 28;
 
-/** The moon road follows the free orbit while easing the camera's collision offset. */
+/** Collision pull-in from each camera's free orbit, in meters, read by the moon road and phone framing. */
 export const moonCameraPull = new WeakMap<THREE.Camera, number>();
 
 export function placeGlints(

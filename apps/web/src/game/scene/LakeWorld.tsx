@@ -2115,7 +2115,7 @@ function Creek({ hour, weather, wind }: { hour: LakeHour; weather: WeatherLook; 
 }
 
 /** The angler's own rowboat. Moored by the pier until level 7 unties it; follows the row out and back, rocking on the chop. */
-function PlayerBoat({ fill, worldToHull }: { fill: FillKind | null; worldToHull: THREE.Matrix4 }) {
+export function PlayerBoat({ fill, worldToHull }: { fill: FillKind | null; worldToHull: THREE.Matrix4 }) {
   const still = useReducedMotion();
   const ref = useRef<THREE.Group>(null);
   const ropes = useRef<THREE.InstancedMesh>(null);

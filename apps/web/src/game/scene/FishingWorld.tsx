@@ -148,6 +148,7 @@ import {
   strikeSpray,
 } from "./strikeSplash";
 import { markSplash } from "./duckFlush";
+import { pitchTurn } from "./bodyPitch";
 import { releaseDrop, releaseEntry, releasePitch, releasePoint, releaseRing } from "./releaseMotion";
 import { bobberRingHeight, waterHeight, waterRayHit } from "./water";
 import { toonRamp } from "./toon";
@@ -450,7 +451,7 @@ function PartsAhead() {
 }
 
 /** Opens the view up on a tall phone screen and frames the lake a little lower on it (cameraFov.ts). */
-function FitFov({ phase }: { phase: ScenePhase }) {
+export function FitFov({ phase }: { phase: ScenePhase }) {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   const aspect = useThree((state) => state.size.width / state.size.height);
   // Before the next frame draws, so a turned phone never shows a frame at the old view.
@@ -511,7 +512,7 @@ function FitFov({ phase }: { phase: ScenePhase }) {
   return null;
 }
 
-function CameraRig({ phase, sim }: { phase: ScenePhase; sim: SimRef }) {
+export function CameraRig({ phase, sim }: { phase: ScenePhase; sim: SimRef }) {
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const { camera, gl } = useThree();
   /** How far the camera is drawn in toward the target so a hill or tree never sits in front of the angler. */
@@ -743,7 +744,7 @@ function setData(element: HTMLElement, key: string, value: string) {
 
 type WaterAimProps = { phase: ScenePhase; aim: AimState; level: number; powerRef: { current: number }; accuracy: number };
 
-function WaterAim({ phase, aim, level, powerRef, accuracy }: WaterAimProps) {
+export function WaterAim({ phase, aim, level, powerRef, accuracy }: WaterAimProps) {
   const marker = useRef<THREE.Group>(null);
   const chargeRing = useRef<THREE.Mesh>(null);
   const chargeMaterial = useRef<THREE.MeshBasicMaterial>(null);
@@ -878,7 +879,7 @@ function WaterAim({ phase, aim, level, powerRef, accuracy }: WaterAimProps) {
   );
 }
 
-function FightMotion({ phase, sim, ambush, light, lift, run, boatSwing, upright }: { phase: ScenePhase; sim: SimRef; ambush: boolean; light: boolean; lift: boolean; run: boolean; boatSwing: number; upright: boolean }) {
+export function FightMotion({ phase, sim, ambush, light, lift, run, boatSwing, upright }: { phase: ScenePhase; sim: SimRef; ambush: boolean; light: boolean; lift: boolean; run: boolean; boatSwing: number; upright: boolean }) {
   const prevPhase = useRef(phase);
   const prevSurge = useRef(0);
   const biteAt = useRef(-1);
@@ -1465,7 +1466,7 @@ function RisingFish({ phase, color, accent, size, build }: { phase: ScenePhase; 
   );
 }
 
-function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, species, weight, level, hour, sky, season, wind = NO_WIND, topwater = false }: LineAndBobberProps) {
+export function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, species, weight, level, hour, sky, season, wind = NO_WIND, topwater = false }: LineAndBobberProps) {
   const look = lineLook(hour);
   const gear = useSettings().line;
   const bright = brightCalm(hour, sky, wind.wind);
@@ -2071,7 +2072,7 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
   );
 }
 
-function CaughtFish({
+export function CaughtFish({
   phase,
   color,
   accent,
@@ -2178,7 +2179,7 @@ function CaughtFish({
         const yaw = Math.atan2(let_go.entry.x - let_go.hand.x, let_go.entry.z - let_go.hand.z);
         const turn = landView.upright ? drop : 1;
         g.rotation.y = landView.upright ? landFishYaw(turn, g.rotation.y, yaw) : yaw;
-        g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, releasePitch(drop), turn);
+        g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, pitchTurn(releasePitch(drop)), turn);
         g.rotation.z *= 1 - turn;
       }
     }

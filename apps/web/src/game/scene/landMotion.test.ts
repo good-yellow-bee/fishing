@@ -1,5 +1,6 @@
-import { DOCK_PLANKS, DOCK_STAND_X, DOCK_STAND_Z, footHeight } from "@stillwater/shared";
+import { DOCK_PLANKS, DOCK_STAND_X, DOCK_STAND_Z, footHeight, inLake } from "@stillwater/shared";
 import { afterEach, describe, expect, it } from "vitest";
+import { MOORING } from "./boat";
 import { LIFT_START_AGE } from "./catchLift";
 import { liftDockSample } from "./fightMotion";
 import {
@@ -30,6 +31,8 @@ import {
   resetLandView,
   uprightHold,
 } from "./landMotion.ts";
+import { onJoinedDeck } from "./pierDeck";
+import { releaseEntry, releasePoint } from "./releaseMotion";
 
 describe("dock landing", () => {
   afterEach(resetLandView);
@@ -45,6 +48,31 @@ describe("dock landing", () => {
     expect(start.x).toBeLessThan(DOCK_PLANKS.minX - 1);
     expect(start.y).toBeLessThan(-0.9);
     expect(release.z).toBeLessThan(DOCK_PLANKS.minZ);
+  });
+
+  it.each([
+    { x: 0, z: 7.8, yaw: Math.PI, upright: true },
+    { x: -0.5, z: 7.5, yaw: 0, upright: true },
+    { x: 0.04, z: 6.42, yaw: 0, upright: true },
+    { x: 0.55, z: 8.15, yaw: Math.PI / 2, upright: false },
+    { x: 0.5, z: 7.8, yaw: 0, upright: false },
+    { x: 0, z: 5.7, yaw: Math.PI, upright: false },
+  ])("returns a hidden catch to reachable water from ($x, $z) at yaw $yaw", ({ x, z, yaw, upright }) => {
+    beginLandingFight({ localX: 0, localY: 0, localZ: 0 }, true);
+    const { start, release } = landingPoints({ x: 1.218, y: -0.14, z: 7.49 }, z);
+    const age = LAND_SWING_SEC + LAND_PRESENT_SEC;
+    const hold = { ...start };
+    const fish = { ...start };
+    landHoldPoint(hold, x, footHeight(x, z), z, yaw, age);
+    placeLandedFish(fish, start, hold, 1, upright ? yaw : undefined, age);
+    const entry = releaseEntry({ x: 0, z: 0 }, fish, release);
+    expect(Math.hypot(entry.x - fish.x, entry.z - fish.z)).toBeLessThanOrEqual(1.6 + 1e-9);
+    expect(inLake(entry.x, entry.z)).toBe(true);
+    expect(Math.hypot(entry.x - MOORING.x, entry.z - MOORING.z)).toBeGreaterThan(1);
+    for (const k of [1, 0.95]) {
+      const p = releasePoint({ ...fish }, fish, entry, 0, k);
+      expect(onJoinedDeck(p.x, p.z), `drop ${k} at (${p.x}, ${p.z})`).toBe(false);
+    }
   });
 
   it("leaves a second fight off the dock and a visible landing unchanged", () => {
