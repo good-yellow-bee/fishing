@@ -258,7 +258,7 @@ export function FightBar({ fight, sim, performance, best = null, note = null, cl
             <div ref={tensionFill} className="fill" />
             <i className="tick" style={{ left: `${TIGHT_TENSION * 100}%` }} />
             <i className="tick tick-red" style={{ left: `${RED_TENSION * 100}%` }} />
-            {/* A frayed line breaks here, short of the bar's end. */}
+            {/* Light or frayed line breaks before the end of the bar. */}
             {snapMark < 1 && <i className="tick tick-frayed" style={{ left: `${snapMark * 100}%` }} title={frayed ? t("Frayed line: it snaps here") : t("Light line: it snaps here")} />}
             <i ref={peakMark} className="peak" hidden />
           </div>
@@ -354,7 +354,7 @@ export function FightBar({ fight, sim, performance, best = null, note = null, cl
                   : t("Boat: it swings to follow a run, so runs take less line")}
               </p>
             )}
-            {frayed && <p className="fight-water fight-risk fight-wide">{t("line frayed")}</p>}
+            {frayed && <p className="fight-water fight-risk fight-wide" role="status">{t("line frayed")}</p>}
             {fight.lightHook && (
               <p className={softMouth ? "fight-water fight-risk fight-wide" : "fight-water fight-risk"}>
                 {t("Hooked light: reel in the red and the hook pulls out")}
@@ -371,7 +371,7 @@ export function FightBar({ fight, sim, performance, best = null, note = null, cl
               </p>
             )}
           </div>
-          <p className="fight-drag">
+          <p className="fight-drag" data-snap-risk={(fight.line === "light" && drag === "heavy") || undefined}>
             <button
               type="button"
               className="fight-drag-btn"

@@ -52,9 +52,32 @@ describe("FightBar across the top of the lake", () => {
     expect(wide).toMatch(/\.scene-wrap\[data-phase="fight"\] \.fight-bar \{[^}]*top:/);
     expect(wide).toMatch(/\.hud:has\(\+ \.scene-wrap\[data-phase="fight"\]\) \.hud-stats \{[^}]*position: absolute/);
     expect(wide).toContain(".hud-stats > :not(.hud-link)");
+    expect(wide).toMatch(/\.fight-best[^{}]*\{[^}]*clip: rect\(0 0 0 0\)/);
+    expect(wide).not.toMatch(/\.fight-best[^{}]*\{[^}]*display: none/);
+    expect(wide).toContain(".fight-drag:not([data-snap-risk]) .fight-drag-line");
+    expect(wide).toMatch(/html\[data-text-size\] \.fight-bar \.fight-drag-line[^{}]*\{[^}]*clip: rect\(0 0 0 0\)/);
     expect(wide).toMatch(/\.fight-risk \{[^}]*display: inline/);
     expect(wide).toMatch(/\.scene-wrap\[data-phase="fight"\] \.walkthrough-skip \{[^}]*position: static/);
     expect(wide).toMatch(/:is\(\.walkthrough, \.fight-controls, \.fight-note\) \{[^}]*position: fixed/);
+  });
+
+  it.each([
+    ["Reeds", { water: "weeds" }],
+    ["Lily pads", { water: "weeds", pads: true }],
+    ["Inlet", { water: "current" }],
+    ["Point", { water: "rocks" }],
+    ["Light line", { line: "light" }],
+    ["Foam lane", { foam: true }],
+    ["Rock edge", { water: "rocks", edge: true }],
+    ["Duckweed", { weedBall: true }],
+    ["Far rock", { water: "boat", farRock: true }],
+    ["Sunken log", { water: "log" }],
+    ["Soft mouth", { species: whitefish }],
+  ] as const)("keeps the %s warning visible on compact bars", (name, conditions) => {
+    mount(null);
+    const fight = { species: trout, weight: 2, underpowered: false, ...conditions };
+    act(() => root!.render(<FightBar fight={fight} sim={sim} performance={{ current: null }} />));
+    expect(container!.querySelector(".fight-risk")?.textContent).toContain(`${name}:`);
   });
 
   it("keeps cover, wind, light hook and fraying warnings apart from habits and the hookset note", () => {
@@ -65,6 +88,7 @@ describe("FightBar across the top of the lake", () => {
     const warnings = [...container!.querySelectorAll(".fight-risk")].map((line) => line.textContent);
     expect(warnings).toEqual(expect.arrayContaining([expect.stringMatching(/piling/), expect.stringMatching(/Strong wind/), expect.stringMatching(/Hooked light:/), "line frayed"]));
     expect(container!.querySelector(".fight-habit.fight-risk")).toBeNull();
+    expect(container!.querySelector('.fight-risk[role="status"]')?.textContent).toBe("line frayed");
   });
 });
 
@@ -676,10 +700,13 @@ describe("FightBar drag line", () => {
     mount(null);
     try {
       expect(dragLine("light")).toBe("On light line set it light: it slips before the line breaks");
+      expect(container!.querySelector("[data-snap-risk]")).toBeNull();
       expect(dragLine("standard")).toBe("Light lets a run go easy; heavy holds it short");
       act(() => updateSettings({ drag: "heavy" }));
       expect(dragLine("light")).toBe("On light line a strong run snaps it, even let go: set it light, even mid-run");
+      expect(container!.querySelector("[data-snap-risk] .fight-drag-line")).not.toBeNull();
       expect(dragLine("standard")).toBe("A run takes less line, but loads it even let go, and tires your arm: if a strong one goes red, ease it at once");
+      expect(container!.querySelector("[data-snap-risk]")).toBeNull();
       expect(container!.querySelector(".fight-drag-btn")?.getAttribute("title")).toBe("Turn the reel's drag: light, normal or heavy. Eased, it gives at once; tightened, it takes hold from the next run.");
       act(() => updateSettings({ drag: "light" }));
       expect(dragLine("light")).toBe("On light line it slips before the line breaks, even as you reel: the run takes line instead");

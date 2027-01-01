@@ -1403,7 +1403,7 @@ kbd {
   background: #f4efe4;
 }
 
-/* Where a frayed line snaps: a pale post inside the hatched zone. */
+/* The pale tick warns of a lower breaking point on light or frayed line. */
 .fight-bar .tick.tick-frayed {
   width: 3px;
   margin-left: -1px;
@@ -3976,7 +3976,7 @@ html[data-contrast="high"] .sound-captions li {
   }
 
   .hud:has(+ .scene-wrap[data-phase="fight"]) :is(.hud-brand, .hud-stats > :not(.hud-link)),
-  .scene-wrap[data-phase="fight"] :is(.camera-help, .stance-chip, .walkthrough ol, .fight-clean, .fight-best),
+  .scene-wrap[data-phase="fight"] :is(.camera-help, .stance-chip, .walkthrough ol, .fight-clean),
   .scene-wrap[data-phase="fight"][data-walkthrough="1"] .fight-controls,
   .scene-wrap[data-phase="fight"] .fight-bar:has(.fight-note) .fight-controls {
     display: none;
@@ -4049,7 +4049,9 @@ html[data-contrast="high"] .sound-captions li {
     grid-area: 1 / 2 / 3 / 4;
   }
 
-  .fight-bar :is(.fight-drag-line, .fight-water:not(.fight-risk)) {
+  /* With larger text even the snap warning can cover the rod tip at 1024 × 640. */
+  html[data-text-size] .fight-bar .fight-drag-line,
+  .fight-bar :is(.fight-best, .fight-drag:not([data-snap-risk]) .fight-drag-line, .fight-water:not(.fight-risk)) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -4367,7 +4369,6 @@ html[data-contrast="high"] .sound-captions li {
     left: auto;
   }
 
-  /* The fight card sits low and tight, so it clears a header that wraps to two rows on a 740-800 px phone. */
   .fight-bar {
     bottom: 8px;
     padding: 10px 16px 11px;
@@ -4441,7 +4442,7 @@ html[data-contrast="high"] .sound-captions li {
   }
 }
 
-/* A side panel covers the line on casts toward that side. */
+/* Keep the fight above the thumb controls on a sideways phone. */
 @media (pointer: coarse) and (max-height: 500px) {
   html[data-text-size] .hud:has(+ .scene-wrap[data-phase="fight"]) :is(.hour-chip, .sky-chip, .level-chip, .points-chip),
   .scene-wrap[data-phase="fight"] .walkthrough ol,

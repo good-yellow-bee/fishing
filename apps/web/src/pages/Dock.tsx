@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type CSSProperties } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore, type ComponentPropsWithoutRef, type CSSProperties } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 import {
   canUseSpot,
@@ -202,6 +202,25 @@ const LINE_SHORT: Record<LineWeight, string> = { light: "Thin", standard: "Line"
 
 /** A lost trophy's news is told once by its report's id. */
 const lostNewsId = (one: LostFound) => one.id;
+
+// A finger still holding Reel can lift over a newly mounted result action.
+function ResultPanel(props: ComponentPropsWithoutRef<"div">) {
+  const presses = useRef(new Set<number>());
+  return (
+    <div
+      {...props}
+      onPointerDownCapture={(event) => presses.current.add(event.pointerId)}
+      onPointerCancelCapture={(event) => presses.current.delete(event.pointerId)}
+      onClickCapture={(event) => {
+        if (event.detail === 0) return; // Keyboard and assistive technology.
+        const id = "pointerId" in event.nativeEvent ? event.nativeEvent.pointerId : undefined;
+        if (typeof id === "number" ? presses.current.delete(id) : presses.current.size > 0) return;
+        event.preventDefault();
+        event.stopPropagation();
+      }}
+    />
+  );
+}
 
 export function DockPage() {
   useT();
@@ -1571,7 +1590,7 @@ export function DockPage() {
         )}
         {game.fight && !game.outcome && <FightBar fight={game.fight} sim={game.sim} performance={game.performance} best={fightBest} note={hookNote} cleanRun={game.cleanRun} />}
         {game.outcome?.kind === "landed" && (
-          <div
+          <ResultPanel
             className={`landed-card rarity-${game.outcome.species.rarity}${landedGolden ? " golden" : ""}`}
             data-camera-control
             data-release-retry={currentRelease?.retry || undefined}
@@ -1739,15 +1758,15 @@ export function DockPage() {
                 </p>
               )}
             </div>
-          </div>
+          </ResultPanel>
         )}
         {game.outcome && game.outcome.kind !== "landed" && (
-          <div className="toast">
+          <ResultPanel className="toast">
             <p>{game.outcome.message}</p>
             <button className="panel-btn" type="button" onClick={game.dismissResult}>
               {t("Cast again")}
             </button>
-          </div>
+          </ResultPanel>
         )}
         {bankClear && tracks.length > 0 && (
           <aside className="lodge-tracks" aria-label={t("Lately on the lake")}>
