@@ -143,6 +143,10 @@ function lastScene() {
   return scene.mock.lastCall![0];
 }
 
+function pinCalmFallDay() {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 23, 12) });
+}
+
 describe("dock weather", () => {
   it("sends the ?sky= and ?season= overrides to the scene, the HUD, and the ambience", async () => {
     const page = await openDock("/?hour=night&sky=fog&season=winter");
@@ -179,6 +183,7 @@ describe("dock weather", () => {
   });
 
   it("dots the walk signs of the banks the season, hour and weather favor", async () => {
+    pinCalmFallDay();
     const spring = await openDock("/?hour=day&sky=partly-cloudy&season=spring");
     const sign = (name: string) => [...spring.querySelectorAll(".walk-signs button")].find((button) => button.textContent?.startsWith(name));
     expect(sign("Reeds")?.getAttribute("aria-label")).toBe("Reeds: bites sooner now");
@@ -846,6 +851,7 @@ describe("touch play", () => {
   });
 
   it("walks the angler to a bank from its signpost", async () => {
+    pinCalmFallDay();
     const { anglerPose } = await import("../game/scene/pose");
     const page = await openShack("/?hour=day&sky=clear");
     const signs = [...page.querySelectorAll<HTMLButtonElement>(".walk-signs button")];
@@ -860,6 +866,7 @@ describe("touch play", () => {
   });
 
   it("scrolls a sign reached by Tab whole into the row, but leaves a tapped one where it is", async () => {
+    pinCalmFallDay();
     const page = await openDock("/?hour=day&sky=clear");
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
@@ -948,7 +955,7 @@ describe("the shack's bait tin", () => {
     vi.mocked(getMe).mockResolvedValue({ ...me, profile: { ...me.profile, points: 500 } });
     vi.mocked(buyShiner).mockClear();
     vi.mocked(buyShiner).mockResolvedValue({ profile: { ...me.profile, points: 450 } });
-    const page = await openShack("/?hour=day&sky=clear");
+    const page = await openShack("/?hour=day&sky=clear&season=fall");
     act(() => page.querySelector<HTMLButtonElement>(".walk-shop")!.click());
     const buy = [...page.querySelectorAll<HTMLButtonElement>(".bait-shop button")][1]!;
     const note = page.querySelector("#shiner-shop-note")!;
