@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, type ReactNode } from "react";
-import { createRoot } from "react-dom/client";
+import { createTestRoot, unmountTestRoots } from "./testRoots";
 import { MemoryRouter } from "react-router-dom";
 import type { CatchEntry, Logbook, Spot, TackleItem, Trip } from "@stillwater/shared";
 import { GearPage } from "./gear/GearPage";
@@ -28,7 +28,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 9, 22, 12));
 });
-afterEach(() => {
+afterEach(async () => {
+  await unmountTestRoots();
   setLang("en");
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -42,7 +43,7 @@ async function show(page: ReactNode, book: Logbook, items: TackleItem[] = []): P
   const box = document.createElement("div");
   document.body.append(box);
   await act(async () => {
-    createRoot(box).render(
+    createTestRoot(box).render(
       <MemoryRouter>
         <LogbookProvider>
           <TackleProvider>{page}</TackleProvider>

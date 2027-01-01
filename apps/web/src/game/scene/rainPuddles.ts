@@ -17,6 +17,10 @@ export const PUDDLES: readonly Puddle[] = [
 /** Raindrops falling on each puddle at once, and how long each one's ring takes to spread and fade. */
 export const DROPS_PER_PUDDLE = 3;
 export const RING_SEC = 0.6;
+export const PUDDLE_SEGMENTS = 20;
+const INNER_RADIUS = Math.cos(Math.PI / PUDDLE_SEGMENTS);
+const START_RADIUS = 0.01;
+const MAX_RADIUS = 0.17;
 
 /** The ground holds water while it rains, but not in winter, when the rain is snow and the ground frozen. */
 export function puddlesOut(rain: boolean, season: LakeSeason) {
@@ -28,11 +32,11 @@ function unit(n: number) {
   return s - Math.floor(s);
 }
 
-export type PuddleRing = { x: number; z: number; age: number };
+export type PuddleRing = { x: number; z: number; radius: number; age: number };
 
 /**
  * Drop `i` on puddle `p` at time `t`: each lands at a fresh spot inside the puddle every cycle, its
- * ring spreading from nothing as `age` runs 0..1; between drops `age` is -1.
+ * ring expands from `START_RADIUS` as `age` runs 0..1. Between drops `age` is -1 and `radius` is 0.
  */
 export function puddleRing(p: number, i: number, t: number): PuddleRing {
   const puddle = PUDDLES[p]!;
@@ -42,12 +46,14 @@ export function puddleRing(p: number, i: number, t: number): PuddleRing {
   const cycle = Math.floor(shifted);
   const age = ((shifted - cycle) * period) / RING_SEC;
   const seed = seed0 * 97 + cycle * 13;
-  // Somewhere inside the inner part of the puddle, so the ring stays on the water.
   const a = unit(seed) * Math.PI * 2;
   const r = Math.sqrt(unit(seed + 3)) * 0.55;
   const lx = Math.cos(a) * r * puddle.rx;
   const lz = Math.sin(a) * r * puddle.rz;
   const cos = Math.cos(puddle.yaw);
   const sin = Math.sin(puddle.yaw);
-  return { x: puddle.x + lx * cos + lz * sin, z: puddle.z - lx * sin + lz * cos, age: age <= 1 ? age : -1 };
+  // Scaling the unit polygon's inradius margin by the shorter axis is safe in every direction.
+  const clearance = (INNER_RADIUS - r) * Math.min(puddle.rx, puddle.rz);
+  const radius = age <= 1 ? START_RADIUS + age * (Math.min(MAX_RADIUS, clearance) - START_RADIUS) : 0;
+  return { radius, x: puddle.x + lx * cos + lz * sin, z: puddle.z - lx * sin + lz * cos, age: age <= 1 ? age : -1 };
 }

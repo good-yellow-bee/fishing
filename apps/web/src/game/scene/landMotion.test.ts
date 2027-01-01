@@ -1,16 +1,22 @@
-import { DOCK_PLANKS, DOCK_STAND_X, DOCK_STAND_Z, footHeight } from "@stillwater/shared";
-import { describe, expect, it } from "vitest";
+import { DOCK_PLANKS, DOCK_STAND_X, DOCK_STAND_Z, footHeight, inLake } from "@stillwater/shared";
+import { afterEach, describe, expect, it } from "vitest";
+import { MOORING } from "./boat";
+import { LIFT_START_AGE } from "./catchLift";
+import { liftDockSample } from "./fightMotion";
 import {
   LAND_PRESENT_SEC,
   LAND_SWING_SEC,
   PHOTO_AGE,
+  beginLandingFight,
   landBodyLean,
   landDrip,
   landDripFall,
   landFishPitch,
+  landFishRoll,
   landFishYaw,
   landFlop,
   landHoldPoint,
+  landingPoints,
   landLift,
   landLineOpacity,
   landLineSag,
@@ -18,11 +24,130 @@ import {
   landPresentYaw,
   landRodPitch,
   landSwing,
+  landView,
   photoFrameAt,
+  placeDockLineEnd,
   placeLandedFish,
+  resetLandView,
+  uprightHold,
 } from "./landMotion.ts";
+import { onJoinedDeck } from "./pierDeck";
+import { releaseEntry, releasePoint } from "./releaseMotion";
+
+describe("dock landing", () => {
+  afterEach(resetLandView);
+
+  it.each([
+    { localX: -0.628, localY: -0.842, localZ: 0.943 },
+    { localX: 0.026, localY: -0.846, localZ: 1.133 },
+  ])("forgets the boat offset $localX before a fully hidden fight", (offset) => {
+    landView.seenInFight = true;
+    beginLandingFight(offset, true);
+    expect(offset).toEqual({ localX: 0, localY: 0, localZ: 0 });
+    const { start, release } = landingPoints({ x: 1.218, y: -0.14, z: 7.49 }, DOCK_STAND_Z);
+    expect(start.x).toBeLessThan(DOCK_PLANKS.minX - 1);
+    expect(start.y).toBeLessThan(-0.9);
+    expect(release.z).toBeLessThan(DOCK_PLANKS.minZ);
+  });
+
+  it.each([
+    { x: 0, z: 7.8, yaw: Math.PI, upright: true },
+    { x: -0.5, z: 7.5, yaw: 0, upright: true },
+    { x: 0.04, z: 6.42, yaw: 0, upright: true },
+    { x: 0.55, z: 8.15, yaw: Math.PI / 2, upright: false },
+    { x: 0.5, z: 7.8, yaw: 0, upright: false },
+    { x: 0, z: 5.7, yaw: Math.PI, upright: false },
+  ])("returns a hidden catch to reachable water from ($x, $z) at yaw $yaw", ({ x, z, yaw, upright }) => {
+    beginLandingFight({ localX: 0, localY: 0, localZ: 0 }, true);
+    const { start, release } = landingPoints({ x: 1.218, y: -0.14, z: 7.49 }, z);
+    const age = LAND_SWING_SEC + LAND_PRESENT_SEC;
+    const hold = { ...start };
+    const fish = { ...start };
+    landHoldPoint(hold, x, footHeight(x, z), z, yaw, age);
+    placeLandedFish(fish, start, hold, 1, upright ? yaw : undefined, age);
+    const entry = releaseEntry({ x: 0, z: 0 }, fish, release);
+    expect(Math.hypot(entry.x - fish.x, entry.z - fish.z)).toBeLessThanOrEqual(1.6 + 1e-9);
+    expect(inLake(entry.x, entry.z)).toBe(true);
+    expect(Math.hypot(entry.x - MOORING.x, entry.z - MOORING.z)).toBeGreaterThan(1);
+    for (const k of [1, 0.95]) {
+      const p = releasePoint({ ...fish }, fish, entry, 0, k);
+      expect(onJoinedDeck(p.x, p.z), `drop ${k} at (${p.x}, ${p.z})`).toBe(false);
+    }
+  });
+
+  it("leaves a second fight off the dock and a visible landing unchanged", () => {
+    const offset = { localX: 0.3, localY: -0.8, localZ: 0.9 };
+    const original = { ...offset };
+    const from = { x: -0.39, y: -0.66, z: 3.41 };
+    beginLandingFight(offset, false);
+    expect(offset).toEqual(original);
+    expect(landingPoints(from, 4)).toEqual({ start: from, release: from });
+    beginLandingFight(offset, true);
+    landView.seenInFight = true;
+    expect(landingPoints(from, DOCK_STAND_Z).release).toEqual(from);
+    landView.hiddenAtDock = false;
+    expect(landingPoints(from, DOCK_STAND_Z)).toEqual({ start: from, release: from });
+  });
+
+  it("takes the line from the submerged float over the lip before crossing the planks", () => {
+    const bobber = { x: 1.218, y: -0.14, z: 7.49 };
+    const fish = { x: -1.92, y: -1, z: 8.01 };
+    const end = { ...fish };
+    const lip = liftDockSample(0, DOCK_STAND_X, DOCK_STAND_Z);
+    placeDockLineEnd(end, bobber, fish, LIFT_START_AGE, lip);
+    expect(end).toEqual(bobber);
+    placeDockLineEnd(end, bobber, fish, LIFT_START_AGE + 0.15, lip);
+    expect(end.x).toBeLessThan(bobber.x);
+    expect(end.y).toBeGreaterThanOrEqual(lip);
+    fish.y = 0.04;
+    placeDockLineEnd(end, bobber, fish, LIFT_START_AGE + 0.25, lip);
+    expect(end.x).toBeCloseTo(fish.x);
+    expect(end.y).toBeCloseTo(fish.y);
+    expect(end.z).toBeCloseTo(fish.z);
+  });
+
+  it("raises a hidden catch beside the dock before carrying it over the posts", () => {
+    const from = { x: DOCK_PLANKS.minX - 1.5, y: -1, z: 7.3 };
+    const hold = { x: 0.54, y: 1.59, z: 5.94 };
+    const fish = { ...from };
+    placeLandedFish(fish, from, hold, 0, undefined, LIFT_START_AGE);
+    expect(fish).toEqual(from);
+    placeLandedFish(fish, from, hold, 0, undefined, 0);
+    expect(fish.x).toBeLessThan(DOCK_PLANKS.minX);
+    expect(fish.y).toBeGreaterThan(DOCK_PLANKS.top);
+    placeLandedFish(fish, from, hold, 1, undefined, LAND_SWING_SEC);
+    expect(fish.x).toBeCloseTo(hold.x);
+    expect(fish.y).toBeCloseTo(hold.y);
+    expect(fish.z).toBeCloseTo(hold.z);
+  });
+});
 
 describe("landing", () => {
+  it("only hangs a catch vertically when its tail clears the ground on a phone", () => {
+    expect(uprightHold(true, 1.01)).toBe(true);
+    expect(uprightHold(true, 1.5)).toBe(false);
+    expect(uprightHold(false, 1.01)).toBe(false);
+  });
+
+  it.each([0, Math.PI / 2, -Math.PI / 2])("brings the upright catch inward without moving the camera target at yaw %s", (yaw) => {
+    const from = { x: 1, y: 0, z: 2 };
+    const hold = { ...from };
+    const fish = { ...from };
+    landHoldPoint(hold, 0, 0, 0, yaw, LAND_SWING_SEC);
+    const target = { ...hold };
+    placeLandedFish(fish, from, hold, 0, yaw);
+    expect(fish).toEqual(from);
+    expect(landFishPitch(0, true)).toBe(landFishPitch(0));
+    expect(landFishRoll(0, 0, 0, true)).toBe(0);
+    placeLandedFish(fish, from, hold, 1, yaw);
+    expect(hold).toEqual(target);
+    expect(Math.hypot(fish.x, fish.z)).toBeLessThan(0.55);
+    expect(fish.x * Math.sin(yaw) + fish.z * Math.cos(yaw)).toBeGreaterThan(0.38);
+    expect(fish.y).toBeGreaterThan(1.5);
+    expect(Math.abs(Math.cos(landFishPitch(1, true)))).toBeLessThan(0.15);
+    expect(landFishRoll(1, 2, 0, true)).toBeLessThan(-0.9);
+  });
+
   it("swings the fish out of the water and into the hand", () => {
     expect(landSwing(0)).toBe(0);
     expect(landSwing(LAND_SWING_SEC)).toBeCloseTo(1);

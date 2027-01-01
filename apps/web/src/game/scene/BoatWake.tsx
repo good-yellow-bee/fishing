@@ -8,32 +8,33 @@ const WAKE = "#e4f0ec";
 /** The arms' width where they leave the stern and at their far ends, as shares of their length. */
 const NEAR_WIDTH = 0.08;
 const FAR_WIDTH = 0.26;
+const PROFILE = [-1, -0.5, 0.5, 1];
 
-/**
- * A unit-long V of two arms opening back from the stern (along -z), each fading out toward its
- * end through its vertex alpha, so it can be stretched to any length.
- */
+/** Unit V pointing aft along -z, with vertex alpha fading toward both edges and tips. */
 export function wakeGeometry() {
   const positions: number[] = [];
   const colors: number[] = [];
   const index: number[] = [];
-  [-1, 1].forEach((side, arm) => {
+  for (const side of [-1, 1]) {
     const along = { x: side * Math.sin(WAKE_SPREAD), z: -Math.cos(WAKE_SPREAD) };
     const across = { x: -along.z, z: along.x };
     const steps = 6;
     for (let i = 0; i <= steps; i += 1) {
       const s = i / steps;
       const half = (NEAR_WIDTH + (FAR_WIDTH - NEAR_WIDTH) * s) / 2;
-      for (const edge of [-1, 1]) {
-        positions.push(along.x * s + across.x * edge * half, 0, along.z * s + across.z * edge * half);
-        colors.push(1, 1, 1, (1 - s) * (1 - s));
+      const start = positions.length / 3;
+      for (const offset of PROFILE) {
+        positions.push(along.x * s + across.x * offset * half, 0, along.z * s + across.z * offset * half);
+        colors.push(1, 1, 1, Math.abs(offset) === 1 ? 0 : (1 - s) * (1 - s));
       }
-      if (i < steps) {
-        const a = arm * (steps + 1) * 2 + i * 2;
-        index.push(a, a + 1, a + 2, a + 1, a + 3, a + 2);
+      if (i === steps) continue;
+      for (let j = 0; j < PROFILE.length - 1; j += 1) {
+        const a = start + j;
+        const b = a + PROFILE.length;
+        index.push(a, a + 1, b, a + 1, b + 1, b);
       }
     }
-  });
+  }
   const geometry = new THREE.BufferGeometry();
   geometry.setAttribute("position", new THREE.Float32BufferAttribute(positions, 3));
   geometry.setAttribute("color", new THREE.Float32BufferAttribute(colors, 4));

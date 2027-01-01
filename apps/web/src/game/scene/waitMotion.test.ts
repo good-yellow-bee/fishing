@@ -174,19 +174,23 @@ describe("nibbles by size", () => {
   it("pull a big fish's float deeper and more slowly than a small one's", () => {
     const sample = (weight: number) => {
       let low = Infinity;
+      let high = -Infinity;
       let crossings = 0;
       let last = nibbleBob(0, weight);
       for (let t = 0.005; t < 1; t += 0.005) {
         const y = nibbleBob(t, weight);
         low = Math.min(low, y);
+        high = Math.max(high, y);
         const mid = -0.06 - nibbleHeft(weight) * 0.08;
         if ((last - mid) * (y - mid) < 0) crossings++;
         last = y;
       }
-      return { low, crossings };
+      return { low, swing: high - low, crossings };
     };
     const small = sample(0.4);
     const big = sample(20);
+    expect(small.swing).toBeCloseTo(0.08, 3);
+    expect(big.swing).toBeCloseTo(0.06, 3);
     expect(big.low).toBeLessThan(small.low);
     expect(big.crossings).toBeLessThan(small.crossings);
   });

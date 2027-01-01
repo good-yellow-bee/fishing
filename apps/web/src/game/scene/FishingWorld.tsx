@@ -12,6 +12,7 @@ import {
   inCastRange,
   inLake,
   isFishingStance,
+  onDockPlanks,
   spotAt,
   stanceAt,
   type FishSpecies,
@@ -36,7 +37,7 @@ import { Mayflies } from "./Mayflies";
 import { RodBell } from "./RodBell";
 import { dogOut } from "./dogMood";
 import { paperBoatOut } from "./paperDrift";
-import { BASE_FOV, fightLiftFor, fovFor, restDropFor } from "./cameraFov";
+import { BASE_FOV, biteSideStep, fightLiftFor, fovFor, restDropFor, sideReturnWeight, sideShiftFor } from "./cameraFov";
 import { PlayerHeadlamp } from "./PlayerHeadlamp";
 import { DockRobin, GroundBlackbird, GroundRobin } from "./DockRobin";
 import { hedgehogOut } from "./hedgehogWalk";
@@ -100,6 +101,8 @@ import { weedTangleShape, weedThrash } from "./weedTangle";
 import { fishSize, landedScale } from "./fishSize";
 import {
   LAND_DRIPS,
+  LAND_SWING_SEC,
+  beginLandingFight,
   landDrip,
   landDripFall,
   landExitSplash,
@@ -109,6 +112,7 @@ import {
   landFlop,
   landHoldPoint,
   landHoldShake,
+  landingPoints,
   landLineOpacity,
   landLineSag,
   landPresentYaw,
@@ -116,7 +120,9 @@ import {
   landView,
   photoFrameAt,
   resetLandView,
+  placeDockLineEnd,
   placeLandedFish,
+  uprightHold,
 } from "./landMotion";
 import { clearCatchShot, postCatchShot, snapCanvas } from "./catchPhoto";
 import { lakeShotWanted, takeLakeShot } from "./lakeShot";
@@ -128,6 +134,7 @@ import { FIGHT_FISH_SCALE, FIGHT_WAG, fightFishMode, fightFishPose, fightLineEnd
 import { WAIT_REST_SAG, applyWaitShift, lureIsWaiting, nibbleBob, nibbleRingGap, waitLineSag, waitNod, waitView, resetWaitView } from "./waitMotion";
 import { CAMERA_HILLS, CAMERA_TREES, LakeWorld, weatherLook } from "./LakeWorld";
 import { clearDistance, easePull } from "./cameraClear";
+import { moonCameraPull } from "./glintRoad";
 import { PlayerMove } from "./Player";
 import { beatDistance, dollyStep, fightDistance, landingDistance, landingFramed, landingWeight } from "./cameraBeats";
 import { aboard, ANCHOR, boat, boatSwingTarget, resetBoat, subscribeBoat } from "./boat";
@@ -141,6 +148,7 @@ import {
   strikeSpray,
 } from "./strikeSplash";
 import { markSplash } from "./duckFlush";
+import { pitchTurn } from "./bodyPitch";
 import { releaseDrop, releaseEntry, releasePitch, releasePoint, releaseRing } from "./releaseMotion";
 import { bobberRingHeight, waterHeight, waterRayHit } from "./water";
 import { toonRamp } from "./toon";
@@ -280,7 +288,9 @@ function fightEndedLanded() {
 const NO_WIND = { x: 0, z: 0 };
 
 const landedFrom = new THREE.Vector3();
+const releaseFrom = new THREE.Vector3();
 const landedFish = new THREE.Vector3();
+const landingLineEnd = new THREE.Vector3();
 
 /**
  * The scene keeps its live pose in module state, which outlives the page.
@@ -298,7 +308,9 @@ export function resetFishingScene() {
   lastFightSim = null;
   bobberWorld.set(0.55, 0, -2);
   landedFrom.set(0, 0, 0);
+  releaseFrom.set(0, 0, 0);
   landedFish.set(0, 0, 0);
+  landingLineEnd.set(0, 0, 0);
   Object.assign(holdScratch, { x: 0, y: 0, z: 0 });
   REEL_POINT.set(DOCK_STAND_X, 0, DOCK_STAND_Z - 1.4);
 }
@@ -323,16 +335,27 @@ function updateMiss(phase: ScenePhase, prevPhase: ScenePhase, delta: number) {
   }
 }
 
-function updateLanding(phase: ScenePhase, prevPhase: ScenePhase, delta: number, time: number) {
+function fishingOnDock() {
+  return !aboard() && onDockPlanks(anglerPose.x, anglerPose.z);
+}
+
+function updateLanding(phase: ScenePhase, prevPhase: ScenePhase, delta: number, time: number, upright: boolean) {
   if (prevPhase === "fight" && phase === "result" && fightEndedLanded()) {
-    landedFrom.set(
-      bobberWorld.x + fightView.localX,
-      bobberWorld.y + fightView.localY,
-      bobberWorld.z + fightView.localZ,
-    );
-    const dx = anglerPose.x - landedFrom.x;
-    const dz = anglerPose.z - landedFrom.z;
-    landView.haulYaw = dx * dx + dz * dz > 0.04 ? Math.atan2(dx, dz) : anglerPose.yaw;
+    const points = landingPoints({
+      x: bobberWorld.x + fightView.localX,
+      y: bobberWorld.y + fightView.localY,
+      z: bobberWorld.z + fightView.localZ,
+    }, anglerPose.z);
+    landedFrom.copy(points.start);
+    releaseFrom.copy(points.release);
+    if (landView.hiddenAtDock) {
+      landView.haulYaw = Math.PI;
+    } else {
+      const dx = anglerPose.x - landedFrom.x;
+      const dz = anglerPose.z - landedFrom.z;
+      landView.haulYaw = dx * dx + dz * dz > 0.04 ? Math.atan2(dx, dz) : anglerPose.yaw;
+    }
+    landView.upright = upright;
     landView.active = true;
     landView.age = LIFT_START_AGE;
   }
@@ -340,9 +363,14 @@ function updateLanding(phase: ScenePhase, prevPhase: ScenePhase, delta: number, 
     landView.presentYaw = landPresentYaw(anglerPose.yaw);
     landView.swing = landSwing(landView.age);
     landHoldPoint(holdScratch, anglerPose.x, anglerPose.y + anglerPose.bob, anglerPose.z, anglerPose.yaw, landView.age);
-    placeLandedFish(landedFish, landedFrom, holdScratch, landView.swing);
-    landedFish.y += landHoldShake(landView.age, time) - liftDepth(landView.age);
+    const dockAge = landView.hiddenAtDock ? landView.age : undefined;
+    placeLandedFish(landedFish, landedFrom, holdScratch, landView.swing, landView.upright ? anglerPose.yaw : undefined, dockAge);
+    landedFish.y += landHoldShake(landView.age, time) - (landView.hiddenAtDock ? 0 : liftDepth(landView.age));
     landedFish.y = clearFightLine(landedFish.y, landedFish.x, landedFish.z);
+    if (landView.hiddenAtDock && landView.age < 0) {
+      const lip = liftDockSample(bobberWorld.y, anglerPose.x, anglerPose.z);
+      placeDockLineEnd(landingLineEnd, bobberWorld, landedFish, landView.age, lip);
+    } else landingLineEnd.copy(landedFish);
     landView.age += Math.min(delta, 0.05);
     return;
   }
@@ -423,7 +451,7 @@ function PartsAhead() {
 }
 
 /** Opens the view up on a tall phone screen and frames the lake a little lower on it (cameraFov.ts). */
-function FitFov({ phase }: { phase: ScenePhase }) {
+export function FitFov({ phase }: { phase: ScenePhase }) {
   const camera = useThree((state) => state.camera) as THREE.PerspectiveCamera;
   const aspect = useThree((state) => state.size.width / state.size.height);
   // Before the next frame draws, so a turned phone never shows a frame at the old view.
@@ -434,35 +462,63 @@ function FitFov({ phase }: { phase: ScenePhase }) {
   // On a phone held upright the view eases up while a fish is on, raising the fight above the fight card, and drops
   // back at once when it ends (the landing camera is moving then anyway), so aiming and the catch photo never see it.
   const lift = useRef(0);
-  const shown = useRef({ lift: 0, width: 0, height: 0 });
+  const sideWeight = useRef(1);
+  const fromBite = useRef(false);
+  const chest = useMemo(() => new THREE.Vector3(), []);
+  const shown = useRef({ lift: 0, side: 0, width: 0, height: 0 });
   const calm = useReducedMotion();
-  useFrame(({ size }, delta) => {
-    const target = isFighting(phase) ? fightLiftFor(size.width / size.height) : 0;
+  useFrame(({ size, clock }, delta) => {
+    const frameAspect = size.width / size.height;
+    const fighting = isFighting(phase);
+    const target = fighting ? fightLiftFor(frameAspect) : 0;
     lift.current = target === 0 || calm ? target : lift.current + (target - lift.current) * (1 - Math.exp(-3 * Math.min(delta, 0.1)));
     const was = shown.current;
-    if (Math.abs(lift.current - was.lift) < 1e-4 && was.width === size.width && was.height === size.height) return;
-    shown.current = { lift: lift.current, width: size.width, height: size.height };
+    const drop = restDropFor(frameAspect);
+    const pull = drop ? moonCameraPull.get(camera) ?? 0 : 0;
+    let side = 0;
+    const landed = phase === "result" && landView.active;
+    // Reduced motion still needs a gradual return after a miss, but not after a fight.
+    if (fighting) fromBite.current = phase === "hookset";
+    if (calm && !fromBite.current) sideWeight.current = landed ? 0 : 1;
+    else if (!drop) sideWeight.current = 1;
+    else sideWeight.current = sideReturnWeight(sideWeight.current, phase, delta, landed ? landView.age : undefined);
+    if (sideWeight.current === 1) fromBite.current = false;
+    if (fighting) {
+      if (drop && !calm) side = isFrozen(clock.elapsedTime, fightView.freezeUntil) ? was.side : biteSideStep(was.side, delta);
+    } else if (pull > 1e-3 && sideWeight.current > 0) {
+      // Measure before projection so last frame's shift cannot feed back into this one.
+      camera.updateMatrixWorld();
+      chest.set(anglerPose.x, CHEST_Y + anglerPose.y, anglerPose.z).applyMatrix4(camera.matrixWorldInverse);
+      side = sideShiftFor(frameAspect, chest.x, -chest.z, pull) * sideWeight.current;
+    }
+    if (Math.abs(lift.current - was.lift) < 1e-4 && side === was.side && was.width === size.width && was.height === size.height) return;
+    was.lift = lift.current;
+    was.side = side;
+    was.width = size.width;
+    was.height = size.height;
     // An upright phone also frames the lake lower all the time (cameraFov.ts restDropFor).
-    const offset = lift.current - restDropFor(size.width / size.height);
-    if (offset === 0) camera.clearViewOffset();
-    else camera.setViewOffset(size.width, size.height, 0, offset * size.height, size.width, size.height);
+    const offset = lift.current - drop;
+    if (offset === 0 && side === 0) camera.clearViewOffset();
+    else camera.setViewOffset(size.width, size.height, side * size.width, offset * size.height, size.width, size.height);
   });
   useEffect(
     () => () => {
       camera.clearViewOffset();
       // Cleared from outside the frame loop, so the next frame (after a remount) sets the framing again.
-      shown.current = { lift: 0, width: 0, height: 0 };
+      shown.current = { lift: 0, side: 0, width: 0, height: 0 };
     },
     [camera],
   );
   return null;
 }
 
-function CameraRig({ phase, sim }: { phase: ScenePhase; sim: SimRef }) {
+export function CameraRig({ phase, sim }: { phase: ScenePhase; sim: SimRef }) {
   const controls = useRef<ComponentRef<typeof OrbitControls>>(null);
   const { camera, gl } = useThree();
   /** How far the camera is drawn in toward the target so a hill or tree never sits in front of the angler. */
-  const clip = useMemo(() => ({ pull: 0, applied: false, target: new THREE.Vector3(), saved: new THREE.Vector3() }), []);
+  const clip = useMemo(() => ({
+    pull: 0, applied: false, target: new THREE.Vector3(DOCK_STAND_X, CHEST_Y + DOCK_PLANKS.top, DOCK_STAND_Z), saved: new THREE.Vector3(),
+  }), []);
   const chest = useMemo(() => new THREE.Vector3(DOCK_STAND_X, CHEST_Y + DOCK_PLANKS.top, DOCK_STAND_Z), []);
   const follow = useMemo(() => new THREE.Vector3(DOCK_STAND_X, CHEST_Y + DOCK_PLANKS.top, DOCK_STAND_Z), []);
   const lastFollow = useMemo(() => new THREE.Vector3(DOCK_STAND_X, CHEST_Y + DOCK_PLANKS.top, DOCK_STAND_Z), []);
@@ -502,6 +558,7 @@ function CameraRig({ phase, sim }: { phase: ScenePhase; sim: SimRef }) {
     clip.applied = false;
   }, -2);
   const applyPull = () => {
+    moonCameraPull.set(camera, clip.pull);
     if (clip.pull <= 1e-3) return;
     const distance = camera.position.distanceTo(clip.target);
     if (distance < 1e-3) return;
@@ -633,10 +690,10 @@ function CameraRig({ phase, sim }: { phase: ScenePhase; sim: SimRef }) {
     camera.position.y += heave.current;
     camera.position.add(shakeOffset);
 
-    clip.target.copy(orbit.target);
     const free = camera.position.distanceTo(orbit.target);
-    const clear = clearDistance(orbit.target, camera.position, CAMERA_HILLS, CAMERA_TREES);
-    clip.pull = easePull(clip.pull, free - clear, delta);
+    const clear = clearDistance(orbit.target, camera.position, CAMERA_HILLS, CAMERA_TREES, clip.pull, delta, clip.target);
+    clip.target.copy(orbit.target);
+    clip.pull = easePull(clip.pull, free - clear, delta, free);
     applyPull();
   });
 
@@ -687,7 +744,7 @@ function setData(element: HTMLElement, key: string, value: string) {
 
 type WaterAimProps = { phase: ScenePhase; aim: AimState; level: number; powerRef: { current: number }; accuracy: number };
 
-function WaterAim({ phase, aim, level, powerRef, accuracy }: WaterAimProps) {
+export function WaterAim({ phase, aim, level, powerRef, accuracy }: WaterAimProps) {
   const marker = useRef<THREE.Group>(null);
   const chargeRing = useRef<THREE.Mesh>(null);
   const chargeMaterial = useRef<THREE.MeshBasicMaterial>(null);
@@ -822,7 +879,7 @@ function WaterAim({ phase, aim, level, powerRef, accuracy }: WaterAimProps) {
   );
 }
 
-function FightMotion({ phase, sim, ambush, light, lift, run, boatSwing }: { phase: ScenePhase; sim: SimRef; ambush: boolean; light: boolean; lift: boolean; run: boolean; boatSwing: number }) {
+export function FightMotion({ phase, sim, ambush, light, lift, run, boatSwing, upright }: { phase: ScenePhase; sim: SimRef; ambush: boolean; light: boolean; lift: boolean; run: boolean; boatSwing: number; upright: boolean }) {
   const prevPhase = useRef(phase);
   const prevSurge = useRef(0);
   const biteAt = useRef(-1);
@@ -834,7 +891,7 @@ function FightMotion({ phase, sim, ambush, light, lift, run, boatSwing }: { phas
     const t = state.clock.elapsedTime;
     const dt = Math.min(delta, 0.05);
     updateMiss(phase, prevPhase.current, dt);
-    updateLanding(phase, prevPhase.current, dt, t);
+    updateLanding(phase, prevPhase.current, dt, t, upright);
     const surge = (sim.current?.surge ?? 0) as FightSurge;
     const tension = sim.current?.tension ?? 0.2;
     const live = phase === "fight" && sim.current != null;
@@ -844,6 +901,7 @@ function FightMotion({ phase, sim, ambush, light, lift, run, boatSwing }: { phas
       strikeAt.current = -1;
     } else if (phase === "fight") {
       if (prevPhase.current !== "fight") {
+        beginLandingFight(fightView, fishingOnDock());
         fightView.freezeUntil = t + HIT_STOP_SEC;
         strikeAt.current = t;
         fightView.leapAge = 0;
@@ -1408,7 +1466,7 @@ function RisingFish({ phase, color, accent, size, build }: { phase: ScenePhase; 
   );
 }
 
-function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, species, weight, level, hour, sky, season, wind = NO_WIND, topwater = false }: LineAndBobberProps) {
+export function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, species, weight, level, hour, sky, season, wind = NO_WIND, topwater = false }: LineAndBobberProps) {
   const look = lineLook(hour);
   const gear = useSettings().line;
   const bright = brightCalm(hour, sky, wind.wind);
@@ -1432,9 +1490,7 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
     },
     [weedShape, tangleShape, weedMaterial],
   );
-  const leapStart = useRef<number | null>(null);
-  const rollStart = useRef<number | null>(null);
-  const shakeStart = useRef<number | null>(null);
+  const motionBase = useRef({ remainingMs: 0, y: 0, offset: 0 });
   const sitRing = useRef<THREE.Mesh>(null);
   const lure = useRef<THREE.Group>(null);
   const splash = useRef<THREE.Group>(null);
@@ -1574,8 +1630,8 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
       if (sitRing.current) sitRing.current.visible = false;
       if (!line.visible) return;
       const sag = landLineSag(landView.swing);
-      const lineX = landedFish.x - rodTip.x;
-      const lineZ = landedFish.z - rodTip.z;
+      const lineX = landingLineEnd.x - rodTip.x;
+      const lineZ = landingLineEnd.z - rodTip.z;
       const attr = line.geometry.getAttribute("position");
       const positions = attr.array as Float32Array;
       let count = 0;
@@ -1593,7 +1649,7 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
         const belly = 4 * s * (1 - s);
         const x = rodTip.x + lineX * s;
         const z = rodTip.z + lineZ * s;
-        const y = clearFightLine(rodTip.y + (landedFish.y - rodTip.y) * s - sag * belly, x, z);
+        const y = clearFightLine(rodTip.y + (landingLineEnd.y - rodTip.y) * s - sag * belly, x, z);
         if (i > 0) {
           for (const lip of dockLineLips(prevX, prevY, prevZ, x, y, z)) {
             if (count >= LINE_CAP - (LINE_POINTS - i)) break;
@@ -1657,6 +1713,8 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
       // finish the entry so the lure is not left in the air with the flight armed.
       flightDone.current = true;
       flightStart.current = -1;
+      // Settle from the landing angle without unwinding whole turns from the cast.
+      if (lure.current) lure.current.rotation.x = shortestYaw(0, lure.current.rotation.x);
       splashStart.current = t;
       markSplash(flightTo.x, flightTo.z, t);
       entryAnchor.current?.position.set(flightTo.x, waterHeight(flightTo.x, flightTo.z, t) + 0.02, flightTo.z);
@@ -1801,10 +1859,12 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
           )
         : null;
     if (wrap.current) wrap.current.dataset.bobber = `${target.x.toFixed(2)},${target.z.toFixed(2)}`;
+    if (hookedPose) landView.hiddenAtDock = !hookedPose.show && fishingOnDock();
     if (hooked.current) {
       const g = hooked.current;
       g.visible = hookedPose?.show ?? false;
       if (hookedPose?.show) {
+        landView.seenInFight = true;
         g.position.set(hookedPose.x - target.x, hookedPose.y - target.y, hookedPose.z - target.z);
         g.rotation.set(hookedPose.pitch, hookedPose.yaw, 0);
         fightView.localX = g.position.x;
@@ -1824,32 +1884,32 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
       tangle.current.position.set(hookedPose.x, waterHeight(hookedPose.x, hookedPose.z, t), hookedPose.z);
       tangle.current.rotation.set(thrash.x, hookedPose.yaw + thrash.y, thrash.z);
     }
-    // A leap: the fish clears the water nose first, then turns over and falls back.
-    const leaping = phase === "fight" && sim.current?.jump === true && sim.current.surge === 2;
-    if (!leaping) leapStart.current = null;
-    else if (leapStart.current === null) leapStart.current = t;
-    let leapY = 0;
-    if (leaping && hooked.current?.visible && leapStart.current !== null) {
-      const leap = leapLift((t - leapStart.current) / (JUMP_MS / 1000));
-      leapY = leap.y;
-      hooked.current.position.y += leap.y;
-      hooked.current.rotation.x -= leap.pitch;
+    const motion = phase === "fight" ? sim.current?.motion : undefined;
+    const base = motionBase.current;
+    let motionY = 0;
+    if (!motion || !hooked.current?.visible || !hookedPose) {
+      base.remainingMs = 0;
+    } else {
+      const { ageMs, remainingMs } = motion;
+      // Hold the fish at its paused height while the waves keep moving.
+      if (remainingMs > base.remainingMs) base.offset = 0;
+      else if (remainingMs === base.remainingMs) base.offset = base.y - hookedPose.y;
+      else base.offset *= remainingMs / base.remainingMs;
+      base.remainingMs = remainingMs;
+      base.y = hookedPose.y + base.offset;
+      motionY = base.offset;
+      if (sim.current?.jump) {
+        const leap = leapLift(ageMs / JUMP_MS);
+        motionY += leap.y;
+        hooked.current.rotation.x -= leap.pitch;
+      } else if (sim.current?.roll) {
+        hooked.current.rotation.z = rollTwist(ageMs / ROLL_MS);
+      } else if (sim.current?.shake) {
+        hooked.current.rotation.y += headShakeYaw(ageMs / SHAKE_MS);
+      }
+      hooked.current.position.y += motionY;
     }
-    // A roll at the net: the pike turns over twice about its own length, wrapping the line.
-    const rolling = phase === "fight" && sim.current?.roll === true && sim.current.surge === 2;
-    if (!rolling) rollStart.current = null;
-    else if (rollStart.current === null) rollStart.current = t;
-    if (rolling && hooked.current?.visible && rollStart.current !== null) {
-      hooked.current.rotation.z = rollTwist((t - rollStart.current) / (ROLL_MS / 1000));
-    }
-    // A walleye's head shake: it wags its head side to side a few times, dying away.
-    const shaking = phase === "fight" && sim.current?.shake === true;
-    if (!shaking) shakeStart.current = null;
-    else if (shakeStart.current === null) shakeStart.current = t;
-    if (shaking && hooked.current?.visible && shakeStart.current !== null) {
-      hooked.current.rotation.y += headShakeYaw((t - shakeStart.current) / (SHAKE_MS / 1000));
-    }
-    const meet = hookedPose?.show ? fightLineEnd(phase, { ...hookedPose, mouthY: hookedPose.mouthY + leapY }, target) : null;
+    const meet = hookedPose?.show ? fightLineEnd(phase, { ...hookedPose, mouthY: hookedPose.mouthY + motionY }, target) : null;
     // Cast trail keeps its own sag. A fight run or pump only lifts the belly.
     const lineX = target.x - rodTip.x;
     const lineZ = target.z - rodTip.z;
@@ -1968,7 +2028,7 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
       <mesh ref={tangle} geometry={tangleShape} material={weedMaterial} visible={false} />
       <mesh ref={sitRing} visible={false} rotation={[-Math.PI / 2, 0, 0]} renderOrder={3}>
         <ringGeometry args={[0.4, 0.55, 32]} />
-        <meshBasicMaterial color="#e7f4ee" transparent opacity={0.78} depthWrite={false} />
+        <meshBasicMaterial color="#e7f4ee" transparent opacity={0.42} depthWrite={false} />
       </mesh>
       <group ref={bobber} visible={false}>
         <group ref={lure}>
@@ -2012,7 +2072,7 @@ function LineAndBobber({ phase, powerRef, sim, rodTip, aim, lookAt, nibble, spec
   );
 }
 
-function CaughtFish({
+export function CaughtFish({
   phase,
   color,
   accent,
@@ -2029,6 +2089,7 @@ function CaughtFish({
 }) {
   // Seconds since the fish was let go, and where it left the hand and goes back in; -1 while it is held.
   const release = useRef({ age: -1, splashed: false, hand: new THREE.Vector3(), entry: { x: 0, z: 0 } });
+  const dockExit = useRef<{ age: number; x: number; z: number } | null>(null);
   const group = useRef<THREE.Group>(null);
   const exit = useRef<THREE.Group>(null);
   const exitMaterial = useRef<THREE.MeshBasicMaterial>(null);
@@ -2069,7 +2130,7 @@ function CaughtFish({
     } else if (let_go.age < 0) {
       let_go.age = 0;
       let_go.hand.copy(landedFish);
-      releaseEntry(let_go.entry, let_go.hand, landedFrom);
+      releaseEntry(let_go.entry, let_go.hand, releaseFrom);
     } else {
       let_go.age += Math.min(delta, 0.05);
     }
@@ -2080,7 +2141,13 @@ function CaughtFish({
       let_go.splashed = true;
       markSplash(let_go.entry.x, let_go.entry.z, t);
     }
-    const splash = ring >= 0 ? ring : landExitSplash(active ? landView.age : -1);
+    if (!active) dockExit.current = null;
+    else if (landView.hiddenAtDock && !dockExit.current) {
+      const { x, y, z } = landedFish;
+      if (y >= waterHeight(x, z, t)) dockExit.current = { age: landView.age, x, z };
+    }
+    const exitAge = landView.age - (dockExit.current?.age ?? 0);
+    const splash = ring >= 0 ? ring : landExitSplash(active ? exitAge : -1);
     if (ring >= 0 && exit.current && exitMaterial.current) {
       exit.current.visible = true;
       exit.current.position.set(let_go.entry.x, waterHeight(let_go.entry.x, let_go.entry.z, t) + 0.03, let_go.entry.z);
@@ -2089,27 +2156,31 @@ function CaughtFish({
     } else if (exit.current && exitMaterial.current) {
       exit.current.visible = splash >= 0;
       if (splash >= 0) {
-        const y = waterHeight(landedFrom.x, landedFrom.z, t);
-        exit.current.position.set(landedFrom.x, y + 0.03, landedFrom.z);
+        const { x, z } = dockExit.current ?? landedFrom;
+        exit.current.position.set(x, waterHeight(x, z, t) + 0.03, z);
         exit.current.scale.setScalar(0.35 + splash * 1.6);
         exitMaterial.current.opacity = (1 - splash) * 0.6;
       }
     }
     if (g && active) {
       const flop = Math.max(landFlop(landView.age), liftFlop(landView.age));
-      drive.current.intensity = 0.35 + flop;
-      drive.current.speed = 0.7 + flop * 1.5;
+      // The tail phase uses absolute time, so changing speed at the surface would snap it sideways.
+      const dockLift = landView.hiddenAtDock && landView.age < LAND_SWING_SEC && drop < 0;
+      drive.current.intensity = 0.35 + (dockLift ? liftFlop(LIFT_START_AGE) : flop);
+      drive.current.speed = 0.7 + (dockLift ? landFlop(0) : flop) * 1.5;
       g.position.copy(landedFish);
       g.rotation.order = "YXZ";
       g.rotation.y = landFishYaw(landView.swing, landView.haulYaw, landView.presentYaw);
-      g.rotation.x = landFishPitch(landView.swing);
-      g.rotation.z = landFishRoll(landView.swing, landView.age, t);
+      g.rotation.x = landFishPitch(landView.swing, landView.upright, landView.hiddenAtDock);
+      g.rotation.z = landFishRoll(landView.swing, landView.age, t, landView.upright);
       if (drop >= 0) {
         const waterY = waterHeight(let_go.entry.x, let_go.entry.z, t);
         releasePoint(g.position, let_go.hand, let_go.entry, waterY, drop);
-        g.rotation.y = Math.atan2(let_go.entry.x - let_go.hand.x, let_go.entry.z - let_go.hand.z);
-        g.rotation.x = releasePitch(drop);
-        g.rotation.z = 0;
+        const yaw = Math.atan2(let_go.entry.x - let_go.hand.x, let_go.entry.z - let_go.hand.z);
+        const turn = landView.upright ? drop : 1;
+        g.rotation.y = landView.upright ? landFishYaw(turn, g.rotation.y, yaw) : yaw;
+        g.rotation.x = THREE.MathUtils.lerp(g.rotation.x, pitchTurn(releasePitch(drop)), turn);
+        g.rotation.z *= 1 - turn;
       }
     }
     for (let i = 0; i < LAND_DRIPS; i += 1) {
@@ -2392,6 +2463,9 @@ function Scene({ level, phase, spot, sim, nibble, schooled = false, lurking = fa
   const take = species !== null ? takeStyle(species.id, topwater) : null;
   const rodTip = useMemo(() => new THREE.Vector3(DOCK_STAND_X + 0.4, DOCK_PLANKS.top + 2.1, DOCK_STAND_Z - 1.2), []);
   const lookAt = useMemo(() => new THREE.Vector3(DOCK_STAND_X, 0, DOCK_STAND_Z - 8), []);
+  const phone = useThree((state) => restDropFor(state.size.width / state.size.height) > 0);
+  const build = fishBuild(species?.id);
+  const scale = landedScale(weight);
   const robinAbout = robinOut(hour, sky, season);
   const robinStartledAt = useStrikeStartle(phase, spot === "dock", robinVisitIndex);
   // Dropping anchor, look on over the bow, not back at the pier; tied up again, look out from the pier.
@@ -2411,7 +2485,7 @@ function Scene({ level, phase, spot, sim, nibble, schooled = false, lurking = fa
   return (
     <>
       <PlayerMove phase={phase} />
-      <FightMotion phase={phase} sim={sim} ambush={take === "ambush"} light={take === "light"} lift={take === "lift"} run={take === "run"} boatSwing={boatSwing} />
+      <FightMotion phase={phase} sim={sim} ambush={take === "ambush"} light={take === "light"} lift={take === "lift"} run={take === "run"} boatSwing={boatSwing} upright={uprightHold(phone, scale * build.length)} />
       <CameraRig phase={phase} sim={sim} />
       <PartsAhead />
       <ShadowDepths />
@@ -2476,9 +2550,9 @@ function Scene({ level, phase, spot, sim, nibble, schooled = false, lurking = fa
         phase={phase}
         color={golden ? GOLDEN_COLOR : (species?.color ?? FALLBACK_COLOR)}
         accent={golden ? GOLDEN_ACCENT : (species?.accent ?? FALLBACK_ACCENT)}
-        scale={landedScale(weight)}
+        scale={scale}
         released={released}
-        build={fishBuild(species?.id)}
+        build={build}
       />
       {/* Last in the tree, so the snapshot sees every pose written this frame. */}
       <CatchCamera />

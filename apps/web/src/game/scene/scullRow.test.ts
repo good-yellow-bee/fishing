@@ -1,6 +1,9 @@
-import { describe, expect, it } from "vitest";
+import { assert, describe, expect, it } from "vitest";
+import { Group, Vector3 } from "three";
 import { LAKE_CENTER_Z, LAKE_RX, LAKE_RZ, OPEN_PAD, lakeEdge } from "@stillwater/shared";
+import { placeShell, shellShape, WAKE_STERN } from "./Sculler";
 import { ROW_SEC, SPIN_SEC, bladeUp, oarSweep, scullAt, scullCourse, scullOut, slideAt } from "./scullRow";
+import { waterHeight } from "./water";
 
 const CALM = { x: 0.04, z: 0 };
 
@@ -47,6 +50,35 @@ describe("sculler", () => {
     expect(bladeUp(0.7)).toBe(1);
     expect(slideAt(0)).toBe(1);
     expect(slideAt(0.45)).toBe(0);
+  });
+
+  it("keeps the tapered stern at the wake on both legs and through the turns", () => {
+    const geometry = shellShape();
+    geometry.computeBoundingBox();
+    const bounds = geometry.boundingBox;
+    geometry.dispose();
+    assert(bounds);
+    const halfBody = 2;
+    expect(WAKE_STERN).toBeGreaterThan(halfBody);
+    expect(WAKE_STERN).toBeLessThan(-bounds.min.z);
+
+    const shell = new Group();
+    for (let t = 0; t < 2 * (ROW_SEC + SPIN_SEC); t += 0.25) {
+      const pose = scullAt(t);
+      placeShell(shell, pose, t);
+      const stern = shell.localToWorld(new Vector3(0, 0, -WAKE_STERN));
+      const x = pose.x - Math.sin(pose.yaw) * WAKE_STERN;
+      const z = pose.z - Math.cos(pose.yaw) * WAKE_STERN;
+      const wake = new Vector3(x, waterHeight(x, z, t) + 0.04, z);
+      expect(stern.distanceTo(wake)).toBeLessThan(0.03);
+      expect(stern.y).toBeGreaterThanOrEqual(wake.y);
+
+      const keelTouchesWater = [0, halfBody].some((along) => {
+        const keel = shell.localToWorld(new Vector3(0, bounds.min.y, along));
+        return keel.y <= waterHeight(keel.x, keel.z, t);
+      });
+      expect(keelTouchesWater).toBe(true);
+    }
   });
 
   it("holds still with reduced motion", () => {

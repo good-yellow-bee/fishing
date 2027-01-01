@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createTestRoot, unmountTestRoots } from "./testRoots";
 import { MemoryRouter } from "react-router-dom";
 import { sampleLogbook, type CatchEntry, type Logbook, type Spot, type Trip } from "@stillwater/shared";
 import { upcomingRealTrips } from "./bookCopy";
@@ -31,7 +31,8 @@ beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date(2026, 9, 21, 12));
 });
-afterEach(() => {
+afterEach(async () => {
+  await unmountTestRoots();
   setLang("en");
   vi.useRealTimers();
   vi.unstubAllGlobals();
@@ -98,7 +99,7 @@ describe("round 120: Home's year goal", () => {
     const box = document.createElement("div");
     document.body.append(box);
     await act(async () => {
-      createRoot(box).render(
+      createTestRoot(box).render(
         <MemoryRouter>
           <LogbookProvider>
             <TackleProvider>

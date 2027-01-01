@@ -18,7 +18,7 @@ import { authClient } from "../auth-client";
 import type { Outcome } from "../game/useFishingGame";
 
 const scene = vi.fn<(props: { hour: LakeHour; sky: Sky; species?: FishSpecies | null; weight?: number; tracks?: readonly LodgeTrack[]; released?: boolean }) => void>();
-const landed = vi.hoisted(() => ({ outcome: null as Outcome | null, fishedHard: null as SpotId[] | null, waiting: null as { hint: string; more: string[] } | null, fold: null as { hint: string; lead: string } | null, bite: null as string | null, stance: null as StanceId | null }));
+const landed = vi.hoisted(() => ({ outcome: null as Outcome | null, fishedHard: null as SpotId[] | null, waiting: null as { hint: string; more: string[] } | null, fold: null as { hint: string; lead: string } | null, bite: null as { hint: string; solidMs: number } | null, stance: null as StanceId | null }));
 
 vi.mock("../api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../api")>()),
@@ -46,7 +46,7 @@ vi.mock("../game/useFishingGame", async (importOriginal) => {
     ...real,
     useFishingGame: (...args: Parameters<typeof real.useFishingGame>) => {
       const game = real.useFishingGame(...args);
-      return { ...game, ...(landed.outcome ? { outcome: landed.outcome } : {}), ...(landed.fishedHard ? { fishedHard: landed.fishedHard } : {}), ...(landed.waiting ? { phase: "waiting" as const, hint: landed.waiting.hint, moreReasons: landed.waiting.more } : {}), ...(landed.fold ? { hint: landed.fold.hint, hintLead: landed.fold.lead } : {}), ...(landed.bite ? { phase: "hookset" as const, hint: landed.bite } : {}), ...(landed.stance ? { stance: landed.stance } : {}) };
+      return { ...game, ...(landed.outcome ? { outcome: landed.outcome } : {}), ...(landed.fishedHard ? { fishedHard: landed.fishedHard } : {}), ...(landed.waiting ? { phase: "waiting" as const, hint: landed.waiting.hint, moreReasons: landed.waiting.more } : {}), ...(landed.fold ? { hint: landed.fold.hint, hintLead: landed.fold.lead } : {}), ...(landed.bite ? { phase: "hookset" as const, hint: landed.bite.hint, strikeWindow: { at: 0, ms: 1300, solidMs: landed.bite.solidMs } } : {}), ...(landed.stance ? { stance: landed.stance } : {}) };
     },
   };
 });
@@ -112,6 +112,7 @@ afterEach(() => {
   vi.mocked(fx.ambient.setConditions).mockClear();
   vi.mocked(fx.land).mockClear();
   vi.mocked(getMe).mockReset();
+  vi.mocked(releaseCatch).mockReset();
   vi.mocked(getSpeciesRecords).mockResolvedValue([]);
   vi.mocked(getLodgeTracks).mockResolvedValue([]);
   vi.useRealTimers();
@@ -142,8 +143,13 @@ function lastScene() {
   return scene.mock.lastCall![0];
 }
 
+function pinCalmFallDay() {
+  vi.useFakeTimers({ toFake: ["Date"], now: new Date(2026, 10, 23, 12) });
+}
+
 describe("dock weather", () => {
   it("sends the ?sky= and ?season= overrides to the scene, the HUD, and the ambience", async () => {
+    pinCalmFallDay();
     const page = await openDock("/?hour=night&sky=fog&season=winter");
     expect(lastScene()).toMatchObject({ hour: "night", sky: "fog", season: "winter" });
     expect(page.querySelector(".hud .eyebrow")?.textContent).toBe("Northern lake · Winter");
@@ -178,6 +184,7 @@ describe("dock weather", () => {
   });
 
   it("dots the walk signs of the banks the season, hour and weather favor", async () => {
+    pinCalmFallDay();
     const spring = await openDock("/?hour=day&sky=partly-cloudy&season=spring");
     const sign = (name: string) => [...spring.querySelectorAll(".walk-signs button")].find((button) => button.textContent?.startsWith(name));
     expect(sign("Reeds")?.getAttribute("aria-label")).toBe("Reeds: bites sooner now");
@@ -191,9 +198,22 @@ describe("dock weather", () => {
     expect(summerSigns).toEqual(["Dock •"]);
   });
 
-  it("says the call to strike at once, not after a long hint still being read", async () => {
-    landed.bite = "It's gulping it down — strike!";
+  it.each([
+    [416, "68%"],
+    [260, "80%"],
+    [208, "84%"],
+  ] as const)("places the solid mark for a %i ms limit at %s", async (solidMs, left) => {
+    vi.mocked(getMe).mockResolvedValue({ ...me, level: 2 });
+    landed.bite = { hint: "Strike!", solidMs };
     const page = await openDock("/?hour=day&sky=clear");
+    expect(page.querySelector<HTMLElement>(".cue-bar b")?.style.left).toBe(left);
+  });
+
+  it("says the call to strike at once, not after a long hint still being read", async () => {
+    landed.bite = { hint: "It's gulping it down — strike!", solidMs: 520 };
+    const page = await openDock("/?hour=day&sky=clear");
+    expect(page.querySelector(".cue-bar")).not.toBeNull();
+    expect(page.querySelector(".cue-bar b")).toBeNull();
     const hint = page.querySelector(".hint")!;
     expect(hint.getAttribute("aria-live")).toBe("polite");
     const now = hint.querySelector("[aria-live=assertive]")!;
@@ -244,6 +264,7 @@ describe("dock weather", () => {
   });
 
   it("marks the walk signs of the banks whose giant is still out there, and the stance it is at", async () => {
+    pinCalmFallDay();
     landed.stance = "dock";
     vi.mocked(getGiants).mockResolvedValue([
       { spot: "reeds", name: "Iron Jaw", speciesId: "pike", weight: 19, landedBy: null, landedAt: null, letGoBy: null, letGoByYou: false, bonus: 200 },
@@ -292,6 +313,7 @@ describe("dock weather", () => {
   });
 
   it("dims the walk signs of the banks fished hard, and says so to a screen reader", async () => {
+    pinCalmFallDay();
     landed.fishedHard = ["point", "reeds"];
     const spring = await openDock("/?hour=day&sky=partly-cloudy&season=spring");
     const sign = (name: string) => [...spring.querySelectorAll(".walk-signs button")].find((button) => button.textContent?.startsWith(name));
@@ -339,7 +361,8 @@ describe("the landed card's points", () => {
       await Promise.resolve();
     });
     const card = page.querySelector(".landed-card")!;
-    expect(card.textContent).toContain("+12 pts");
+    expect(card.hasAttribute("data-camera-control")).toBe(true);
+    expect([...card.querySelectorAll(".catch-score")].map((p) => p.textContent)).toEqual(["2 lb · Dock", "+12 pts"]);
     expect(card.textContent).not.toContain("Tagged by Mara");
   });
 
@@ -610,6 +633,69 @@ describe("days on the water", () => {
   });
 });
 
+describe("presses carried over from a fight", () => {
+  function pointer(target: Element, type: string, pointerId = 2, pointerType = "touch") {
+    return target.dispatchEvent(new PointerEvent(type, { bubbles: true, cancelable: true, pointerId, pointerType, detail: type === "click" ? 1 : 0 }));
+  }
+
+  it("blocks the reel finger while another finger taps the card and clicks Release", async () => {
+    const species = fishById("perch")!;
+    vi.mocked(recordCatch).mockResolvedValue({ id: "net", points: 1, speciesId: species.id, weight: 0.6 });
+    vi.mocked(releaseCatch).mockResolvedValue({ id: "net", released: true, bonus: 0 });
+    landed.outcome = { kind: "landed", id: "net", species, weight: 0.6, spot: "dock", clean: false };
+    const page = await openDock("/");
+    const actions = page.querySelectorAll(".catch-actions :is(button, a)");
+    expect(actions.length).toBeGreaterThan(0);
+    for (const action of actions) {
+      pointer(action, "pointerup");
+      expect(pointer(action, "click")).toBe(false);
+    }
+    expect(releaseCatch).not.toHaveBeenCalled();
+    const release = [...actions].find((action) => action.textContent === "Release")!;
+    pointer(page.querySelector(".landed-card")!, "pointerdown", 3);
+    expect(pointer(release, "click", 2)).toBe(false);
+    pointer(release, "pointerup", 3);
+    await act(async () => { pointer(release, "click", 3); });
+    expect(releaseCatch).toHaveBeenCalledOnce();
+  });
+
+  it("accepts only one click without a pointer ID per press on the card", async () => {
+    landed.outcome = { kind: "broke", message: "Line snapped" };
+    const page = await openDock("/");
+    const card = page.querySelector(".toast")!;
+    const again = card.querySelector("button")!;
+    const click = () => again.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true, detail: 1 }));
+    expect(click()).toBe(false);
+    pointer(card, "pointerdown");
+    await act(async () => {
+      expect(click()).toBe(true);
+      expect(click()).toBe(false);
+    });
+  });
+
+  it("allows Firefox accessibility actions without a press but blocks carried-over mouse and touch clicks", async () => {
+    landed.outcome = { kind: "broke", message: "Line snapped" };
+    const page = await openDock("/");
+    const again = page.querySelector(".toast button")!;
+    expect(pointer(again, "click", 0, "mouse")).toBe(false);
+    expect(pointer(again, "click", 0, "touch")).toBe(false);
+    await act(async () => { expect(pointer(again, "click", 0, "")).toBe(true); });
+  });
+
+  it("guards Cast again after a break without blocking clicks from the keyboard or a screen reader", async () => {
+    landed.outcome = { kind: "broke", message: "Line snapped" };
+    const page = await openDock("/");
+    const again = page.querySelector(".toast button")!;
+    expect(pointer(again, "click")).toBe(false);
+    pointer(again, "pointerdown");
+    pointer(again, "pointercancel");
+    expect(pointer(again, "click")).toBe(false);
+    await act(async () => {
+      expect(again.dispatchEvent(new MouseEvent("click", { bubbles: true, cancelable: true }))).toBe(true);
+    });
+  });
+});
+
 describe("letting a fish go", () => {
   it("remembers a let-go pike at its bank, so it may bite there again another day", async () => {
     const pike = fishById("pike")!;
@@ -632,10 +718,12 @@ describe("letting a fish go", () => {
     await act(async () => undefined);
     const release = [...page.querySelectorAll(".landed-card button")].find((b) => b.textContent === "Release") as HTMLButtonElement;
     expect(release).toBeDefined();
+    expect(release.closest(".landed-card")?.hasAttribute("data-release-bonus")).toBe(false);
     await act(async () => release.click());
     expect(releaseCatch).toHaveBeenCalledWith("catch-release");
     expect(page.querySelector(".landed-card .catch-stamp.released")?.textContent).toBe("Released back into the lake");
-    expect([...page.querySelectorAll(".landed-card button")].some((b) => b.textContent === "Release")).toBe(false);
+    expect([...page.querySelectorAll(".landed-card .catch-actions :is(button, a)")].map((action) => action.textContent)).toEqual(["Keep fishing", "Field log", "Save picture"]);
+    expect(page.querySelector(".landed-card .released + .panel-btn")?.textContent).toBe("Keep fishing");
     expect(scene.mock.lastCall?.[0].released).toBe(true);
   });
 
@@ -647,8 +735,65 @@ describe("letting a fish go", () => {
     const page = await openDock("/?hour=day&sky=clear");
     await act(async () => undefined);
     const release = [...page.querySelectorAll(".landed-card button")].find((b) => b.textContent === "Release · +20 pts") as HTMLButtonElement;
+    expect(release.closest(".landed-card")?.getAttribute("data-release-bonus")).toBe("20");
     await act(async () => release.click());
     expect(page.querySelector(".landed-card .catch-stamp.released")?.textContent).toBe("Released back into the lake · +20 pts for letting a trophy go");
+  });
+
+  it.each([
+    ["failure", "kept"],
+    ["failure", "pending"],
+    ["success", "pending"],
+    ["success", "released"],
+  ] as const)("isolates a late release %s while the next catch is %s", async (result, next) => {
+    const perch = fishById("perch")!;
+    const url = "/?hour=day&sky=clear";
+    const renderDock = () => act(async () => {
+      root!.render(<MemoryRouter initialEntries={[url]}><DockPage /></MemoryRouter>);
+    });
+    let finishFirst!: () => void;
+    let finishSecond!: () => void;
+    const release = vi.mocked(releaseCatch)
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValueOnce(new Promise((resolve, reject) => {
+        finishFirst = () => result === "success" ? resolve({ id: "first", released: true, bonus: 0 }) : reject(new Error("offline"));
+      }))
+      .mockImplementationOnce(() => new Promise((resolve) => {
+        finishSecond = () => resolve({ id: "second", released: true, bonus: 20 });
+      }));
+    vi.mocked(recordCatch).mockResolvedValue({ id: "first", points: 1, speciesId: perch.id, weight: 0.6 });
+    landed.outcome = { kind: "landed", id: "first", species: perch, weight: 0.6, spot: "dock", clean: false };
+    const page = await openDock(url);
+    const button = () => page.querySelector<HTMLButtonElement>(".landed-card button")!;
+    await act(async () => button().click());
+    await act(async () => button().click());
+    await act(async () => button().click());
+    expect(release).toHaveBeenCalledTimes(2);
+
+    landed.outcome = null;
+    await renderDock();
+    vi.mocked(recordCatch).mockResolvedValue({ id: "second", points: 30, speciesId: perch.id, weight: 1.2 });
+    landed.outcome = { kind: "landed", id: "second", species: perch, weight: 1.2, spot: "dock", clean: false };
+    await renderDock();
+    expect.soft(button().textContent).toBe("Release · +20 pts");
+    if (next !== "kept") await act(async () => button().click());
+    if (next === "released") await act(async () => finishSecond());
+    await act(async () => finishFirst());
+    expect(page.querySelector(".landed-card[data-release-retry], .landed-card .warn")).toBeNull();
+    if (next === "pending") {
+      expect(button().getAttribute("aria-disabled")).toBe("true");
+      await act(async () => button().click());
+      expect(release).toHaveBeenCalledTimes(3);
+      await act(async () => finishSecond());
+    }
+    if (next === "kept") {
+      expect(button().textContent).toBe("Release · +20 pts");
+    } else {
+      expect(page.querySelector(".landed-card .released")?.textContent).toContain("+20 pts");
+    }
+    const first = readStoredLogbook()?.catches.find((entry) => entry.id === "first");
+    expect(first).toBeDefined();
+    expect(first?.released ?? false).toBe(result === "success");
   });
 
   it("keeps the fish and says so when the release fails", async () => {
@@ -662,6 +807,19 @@ describe("letting a fish go", () => {
     await act(async () => release.click());
     expect(page.querySelector(".landed-card .warn")?.textContent).toContain("could not be released");
     expect(scene.mock.lastCall?.[0].released).toBe(false);
+
+    let finish!: () => void;
+    vi.mocked(releaseCatch).mockReturnValueOnce(new Promise((resolve) => {
+      finish = () => resolve({ id: "catch-stuck", released: true, bonus: 0 });
+    }));
+    await act(async () => release.click());
+    expect(release.closest(".landed-card")?.hasAttribute("data-release-retry")).toBe(true);
+    expect(page.querySelector(".landed-card .warn")).toBeNull();
+    expect(release.getAttribute("aria-disabled")).toBe("true");
+
+    await act(async () => finish());
+    expect(page.querySelector(".landed-card .warn")).toBeNull();
+    expect(page.querySelector(".landed-card[data-release-retry] .released")).toBe(document.activeElement);
   });
 });
 
@@ -762,6 +920,7 @@ describe("touch play", () => {
   });
 
   it("walks the angler to a bank from its signpost", async () => {
+    pinCalmFallDay();
     const { anglerPose } = await import("../game/scene/pose");
     const page = await openShack("/?hour=day&sky=clear");
     const signs = [...page.querySelectorAll<HTMLButtonElement>(".walk-signs button")];
@@ -776,6 +935,7 @@ describe("touch play", () => {
   });
 
   it("scrolls a sign reached by Tab whole into the row, but leaves a tapped one where it is", async () => {
+    pinCalmFallDay();
     const page = await openDock("/?hour=day&sky=clear");
     const scroll = vi.fn();
     Element.prototype.scrollIntoView = scroll;
@@ -864,7 +1024,7 @@ describe("the shack's bait tin", () => {
     vi.mocked(getMe).mockResolvedValue({ ...me, profile: { ...me.profile, points: 500 } });
     vi.mocked(buyShiner).mockClear();
     vi.mocked(buyShiner).mockResolvedValue({ profile: { ...me.profile, points: 450 } });
-    const page = await openShack("/?hour=day&sky=clear");
+    const page = await openShack("/?hour=day&sky=clear&season=fall");
     act(() => page.querySelector<HTMLButtonElement>(".walk-shop")!.click());
     const buy = [...page.querySelectorAll<HTMLButtonElement>(".bait-shop button")][1]!;
     const note = page.querySelector("#shiner-shop-note")!;

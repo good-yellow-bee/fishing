@@ -34,7 +34,7 @@ function turnToward(from: number, to: number, w: number) {
 }
 
 /** How far out a stray starts and how near it noses in, in bed radii. */
-const STRAY_FAR = 2.6;
+export const STRAY_FAR = 2.6;
 const STRAY_NEAR = 1.2;
 
 /** The bearings a sunfish can stray in along: its whole path over the shallows, never over the bank or under the dock. */

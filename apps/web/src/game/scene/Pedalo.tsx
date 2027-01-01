@@ -2,8 +2,8 @@ import { useCallback, useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import { BoatWake } from "./BoatWake";
-import { mergePainted } from "./mergeParts";
-import { pedaloAt } from "./pedalBoat";
+import { mergePainted, rod } from "./mergeParts";
+import { type PedaloPose, pedaloAt } from "./pedalBoat";
 import { useReducedMotion } from "./reducedMotion";
 import { useSkinnedFigure } from "./skinFigure";
 import { toonRamp } from "./toon";
@@ -26,10 +26,11 @@ const SEAT_TOP = 0.26;
 const HIP_Z = -0.15;
 const THIGH = 0.34;
 const SHIN = 0.32;
-/** Where the paddle wheel turns, under the tail. */
-const WHEEL_AT = [0, 0.08, -0.82] as const;
+/** Axle behind the hull, in unscaled coordinates. */
+export const WHEEL_AT = [0, -0.02, -1.25] as const;
 /** Drawn a little larger than life, as the other boats are, so it reads from the dock. */
-const SCALE = 1.25;
+export const PEDALO_SCALE = 1.25;
+const WAKE_STERN = -WHEEL_AT[2] * PEDALO_SCALE;
 
 /** The swan-shaped hull with its raised wings, tail and long neck at the bow, and the bench across it, facing +z. */
 export function pedaloHullShape() {
@@ -39,6 +40,7 @@ export function pedaloHullShape() {
     { geometry: new THREE.CylinderGeometry(1, 1, 0.03, 16), position: [0, 0.01, 0], scale: [0.58, 1, 0.95], color: SWAN },
     // The wings, raised along each side as the gunwales.
     ...[-1, 1].map((side) => ({ geometry: new THREE.SphereGeometry(1, 10, 8), position: [side * 0.52, 0.16, -0.12] as const, rotation: [0.12, 0, 0] as const, scale: [0.12, 0.2, 0.62] as const, color: SWAN })),
+    ...[-0.19, 0.19].map((x) => rod(new THREE.Vector3(x, WHEEL_AT[1], -0.85), new THREE.Vector3(x, WHEEL_AT[1], WHEEL_AT[2]), 0.022, TRIM, 6)),
     // The tail, swept up at the stern.
     { geometry: new THREE.SphereGeometry(1, 10, 8), position: [0, 0.3, -0.86], rotation: [-0.6, 0, 0], scale: [0.3, 0.12, 0.3], color: SWAN },
     // The neck in two lengths, curving up and back over the bow, and the head with its beak.
@@ -56,10 +58,10 @@ export function pedaloHullShape() {
 /** The paddle wheel: a hub along x with six blades round it, turned about x. */
 export function paddleWheelShape() {
   return mergePainted([
-    { geometry: new THREE.CylinderGeometry(0.04, 0.04, 0.36, 8), rotation: [0, 0, Math.PI / 2], color: WHEEL },
+    { geometry: new THREE.CylinderGeometry(0.04, 0.04, 0.4, 8), rotation: [0, 0, Math.PI / 2], color: WHEEL },
     ...Array.from({ length: 6 }, (_, i) => {
       const a = (i / 6) * Math.PI * 2;
-      return { geometry: new THREE.BoxGeometry(0.32, 0.14, 0.02), position: [0, Math.sin(a) * 0.1, Math.cos(a) * 0.1] as const, rotation: [-a, 0, 0] as const, color: WHEEL };
+      return { geometry: new THREE.BoxGeometry(0.32, 0.17, 0.02), position: [0, Math.cos(a) * 0.115, Math.sin(a) * 0.115] as const, rotation: [a, 0, 0] as const, color: WHEEL };
     }),
   ]);
 }
@@ -86,6 +88,13 @@ export function pedalShinShape() {
     { geometry: new THREE.CylinderGeometry(0.045, 0.035, SHIN, 6), position: [0, -SHIN / 2, 0], color: SKIN },
     { geometry: new THREE.BoxGeometry(0.08, 0.05, 0.16), position: [0, -SHIN, 0.04], color: "#f2f0ea" },
   ]);
+}
+
+export function placePedalo(boat: THREE.Group, pose: PedaloPose, time: number, still: boolean) {
+  const level = waterHeight(pose.x, pose.z, time);
+  const stern = still ? level : waterHeight(pose.x - Math.sin(pose.yaw) * WAKE_STERN, pose.z - Math.cos(pose.yaw) * WAKE_STERN, time);
+  boat.position.set(pose.x, level + 0.1, pose.z);
+  boat.rotation.set(Math.asin((stern - level) / WAKE_STERN), pose.yaw, still ? 0 : Math.sin(time * 0.9) * 0.025, "YXZ");
 }
 
 /** A swan pedalo going lazily round the east water on calm summer days (pedalBoat.ts), its two riders pedalling. */
@@ -116,10 +125,7 @@ export function Pedalo() {
   useFrame(({ clock }) => {
     const time = clock.elapsedTime;
     const pose = pedaloAt(time, still);
-    if (boat.current) {
-      boat.current.position.set(pose.x, waterHeight(pose.x, pose.z, time) + 0.1, pose.z);
-      boat.current.rotation.set(0, pose.yaw, still ? 0 : Math.sin(time * 0.9) * 0.025, "YXZ");
-    }
+    if (boat.current) placePedalo(boat.current, pose, time, still);
     if (wheel.current) wheel.current.rotation.x = pose.crank;
     // Each foot goes round with its pedal: the knee rises and falls, and the shin swings to keep the foot on it.
     for (let leg = 0; leg < 4; leg += 1) {
@@ -136,7 +142,7 @@ export function Pedalo() {
   return (
     <>
       <group ref={boat} name="pedalo">
-        <group scale={SCALE}>
+        <group scale={PEDALO_SCALE}>
           <mesh geometry={shapes.hull} material={material} castShadow />
           <group ref={wheel} position={[...WHEEL_AT]}>
             <mesh geometry={shapes.wheel} material={material} />
@@ -156,7 +162,7 @@ export function Pedalo() {
           ))}
         </group>
       </group>
-      <BoatWake at={course} stern={1.2} still={still} />
+      <BoatWake at={course} stern={WAKE_STERN} still={still} />
     </>
   );
 }

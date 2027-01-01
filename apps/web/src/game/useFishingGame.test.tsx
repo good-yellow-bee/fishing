@@ -109,7 +109,7 @@ vi.mock("./fight", async (importOriginal) => {
   const actual = await importOriginal<typeof import("./fight")>();
   return {
     ...actual,
-    makeFight: vi.fn(() => ({ sim: { line: fightLine, tension: 0.2, surge: 0, stamina: 1, runSide: 1 }, performance: fightPerformance, step })),
+    makeFight: vi.fn(() => ({ sim: { line: fightLine, tension: 0.2, surge: 0, stamina: 1, runSide: 1 }, performance: fightPerformance, step, releaseReel: vi.fn() })),
     floodedInlet: vi.fn(actual.floodedInlet),
     springRunTireMul: vi.fn(actual.springRunTireMul),
     currentTireMul: vi.fn(actual.currentTireMul),
@@ -186,6 +186,7 @@ function Harness({ current = profile, hour = "day", rising = false, lure, wind, 
       <div ref={game.surfaceRef} data-stance="dock" data-aim="0.5,3" data-angler="0.15,7.42">
         <button type="button" data-thumb-strike>Strike</button>
         <button type="button" data-steer="-1">Left</button>
+        <button type="button" data-steer="1">Right</button>
       </div>
       <output data-testid="phase">{game.phase}:{game.outcome?.kind ?? "none"}</output>
       <span data-testid="clean">{game.outcome?.kind === "landed" ? String(game.outcome.clean) : ""}</span>
@@ -196,7 +197,8 @@ function Harness({ current = profile, hour = "day", rising = false, lure, wind, 
       <i data-testid="got-away">{game.outcome?.kind === "landed" ? String(game.outcome.notes?.gotAway) : ""}</i>
       <i data-testid="lurking">{String(game.lurking)}</i>
       <i data-testid="closing">{String(game.lurkerCloseInMs > 0)}</i>
-      <i data-testid="strike-window">{game.strikeWindowMs}</i>
+      <i data-testid="strike-window">{game.strikeWindow?.ms}</i>
+      <i data-testid="solid-ms">{game.strikeWindow?.solidMs}</i>
       <i data-testid="clean-run">{game.outcome?.kind === "landed" ? String(game.outcome.notes?.cleanRun) : ""}</i>
       <button type="button" onClick={game.dismissResult}>dismiss</button>
       <button type="button" onClick={game.throwGroundbait}>groundbait</button>
@@ -274,12 +276,12 @@ function mount(at = DOCK_BUBBLES.at, current = profile, hour: LakeHour = "day", 
 }
 
 /** Casts, waits out the bite, sets the hook and runs one fight frame. */
-function castAndFight(surface: HTMLDivElement, pointerId: number) {
+function castAndFight(surface: HTMLDivElement, pointerId: number, strike?: PointerEvent) {
   act(() => surface.dispatchEvent(pointer("pointerdown", pointerId)));
   now += 500;
   act(() => window.dispatchEvent(pointer("pointerup", pointerId)));
   act(() => vi.advanceTimersByTime(2_201));
-  act(() => surface.dispatchEvent(pointer("pointerdown", pointerId)));
+  act(() => surface.dispatchEvent(strike ?? pointer("pointerdown", pointerId)));
   act(() => frames.at(-1)!(now));
 }
 
@@ -290,6 +292,11 @@ function cast(surface: HTMLDivElement) {
   act(() => surface.dispatchEvent(pointer("pointerdown")));
   now += 500;
   act(() => window.dispatchEvent(pointer("pointerup")));
+}
+
+function show(state: DocumentVisibilityState) {
+  Object.defineProperty(document, "visibilityState", { configurable: true, value: state });
+  act(() => void document.dispatchEvent(new Event("visibilitychange")));
 }
 
 describe("useFishingGame animation recovery", () => {
@@ -1423,7 +1430,7 @@ describe("useFishingGame lost fight", () => {
     const surface = mount();
     const message = () => container!.querySelector("[data-testid=broke]")?.textContent;
     vi.mocked(pickBite).mockReturnValueOnce(FISH.find((fish) => fish.id === "smallmouth-bass")!);
-    vi.mocked(makeFight).mockImplementationOnce(() => ({ sim: { line: 0.5, tension: 0.2, surge: 2, stamina: 1, runSide: 1, lightHook: true, thrown: true }, performance: { peakTension: 0.3, maxLine: 0.5 }, step }));
+    vi.mocked(makeFight).mockImplementationOnce(() => ({ sim: { line: 0.5, tension: 0.2, surge: 2, stamina: 1, runSide: 1, lightHook: true, thrown: true }, performance: { peakTension: 0.3, maxLine: 0.5 }, step, releaseReel: vi.fn() }));
     step.mockReturnValueOnce("escaped");
     castAndFight(surface, 1);
     expect(message()).toMatch(/charged straight at you and the light hook dropped out of the slack line\./);
@@ -1819,17 +1826,65 @@ describe("useFishingGame strike timing", () => {
     expect(container!.querySelector("[data-testid=dulled]")?.textContent).toBe("true");
   });
 
+  function freeOfRocks(surface: HTMLDivElement, base: number) {
+    vi.mocked(castSnags).mockReturnValueOnce("rocks");
+    cast(surface);
+    act(() => vi.advanceTimersByTime(SNAG_AT_MS + 1));
+    for (let tap = 1; tap <= SNAG_TAPS; tap += 1) {
+      act(() => surface.dispatchEvent(pointer("pointerdown", base + tap)));
+      act(() => window.dispatchEvent(pointer("pointerup", base + tap)));
+    }
+  }
+
+  describe.each([
+    ["0.5,3", false, 520],
+    ["0.86,-1.55", false, 416],
+    ["0.5,3", true, 260],
+    ["0.86,-1.55", true, 208],
+  ] as const)("marked solid limit at %s (dull %s): %i ms", (aim, dull, limit) => {
+    it.each([0, 1])("grades a strike %i ms past the mark", (extra) => {
+      const surface = mount(DOCK_BUBBLES.at, { ...profile, lifetimePoints: 350 });
+      surface.dataset.aim = aim;
+      if (dull) freeOfRocks(surface, 40);
+      else cast(surface);
+      act(() => vi.advanceTimersByTime(2_201));
+      expect(phase()).toBe("hookset:none");
+      expect(container!.querySelector("[data-testid=solid-ms]")?.textContent).toBe(String(limit));
+      now += limit + extra;
+      act(() => surface.dispatchEvent(pointer("pointerdown", 60)));
+      expect(phase()).toBe("fight:none");
+      if (extra === 0) expect(hint()).toContain("Hooked solid");
+      else expect(hint()).toContain(`solid under ${(limit / 1000).toFixed(2)} s`);
+    });
+  });
+
+  it("uses a level gained while waiting for the marked solid limit", () => {
+    const surface = mount(DOCK_BUBBLES.at, { ...profile, lifetimePoints: 30000 });
+    cast(surface);
+    act(() => root!.render(<Harness current={{ ...profile, lifetimePoints: 38000 }} />));
+    act(() => vi.advanceTimersByTime(2_201));
+    expect(phase()).toBe("hookset:none");
+    now += 700;
+    act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
+    expect(hint()).toContain("Hooked solid");
+    expect(container!.querySelector("[data-testid=solid-ms]")?.textContent).toBe("748.8");
+  });
+
+  it("takes the wind at the bite and keeps the marked solid limit through the strike", () => {
+    const surface = mount();
+    cast(surface);
+    act(() => root!.render(<Harness wind="breezy" />));
+    act(() => vi.advanceTimersByTime(2_201));
+    expect(phase()).toBe("hookset:none");
+    act(() => root!.render(<Harness wind="calm" />));
+    now += 443;
+    act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
+    expect(hint()).toContain("solid under 0.44 s");
+    expect(container!.querySelector("[data-testid=solid-ms]")?.textContent).toBe("442");
+  });
+
   it("halves the solid strike on a hook blunted on the rocks, until it is touched up", () => {
     const dulled = () => container!.querySelector("[data-testid=dulled]")?.textContent;
-    const freeOfRocks = (surface: HTMLDivElement, base: number) => {
-      vi.mocked(castSnags).mockReturnValueOnce("rocks");
-      cast(surface);
-      act(() => vi.advanceTimersByTime(SNAG_AT_MS + 1));
-      for (let tap = 1; tap <= SNAG_TAPS; tap += 1) {
-        act(() => surface.dispatchEvent(pointer("pointerdown", base + tap)));
-        act(() => window.dispatchEvent(pointer("pointerup", base + tap)));
-      }
-    };
     let surface = mount();
     freeOfRocks(surface, 40);
     expect(dulled()).toBe("true");
@@ -1842,6 +1897,9 @@ describe("useFishingGame strike timing", () => {
     container!.remove();
 
     surface = mount();
+    surface.dataset.stance = "point";
+    surface.dataset.angler = "-5.6,12.2";
+    surface.dataset.aim = "-5,9";
     freeOfRocks(surface, 70);
     // Let the bite go by unstruck, back to idle, and touch the hook up.
     act(() => vi.advanceTimersByTime(30_000));
@@ -1850,14 +1908,17 @@ describe("useFishingGame strike timing", () => {
     act(() => ([...container!.querySelectorAll("button")].find((button) => button.textContent === "retie") as HTMLButtonElement).click());
     expect(dulled()).toBe("false");
     expect(hint()).toBe("You touch up the dull hook point and tie the lure on again. It sets solid again.");
+    surface.dataset.stance = "dock";
+    surface.dataset.angler = "0.15,7.42";
+    surface.dataset.aim = "0.5,3";
+    cast(surface);
+    act(() => vi.advanceTimersByTime(2_201));
+    expect(phase()).toBe("hookset:none");
+    expect(container!.querySelector("[data-testid=solid-ms]")?.textContent).toBe("520");
   });
 
   it("holds the bite and the strike window while the game is in another tab", () => {
     const surface = mount();
-    const show = (state: "hidden" | "visible") => {
-      Object.defineProperty(document, "visibilityState", { configurable: true, get: () => state });
-      act(() => void document.dispatchEvent(new Event("visibilitychange")));
-    };
     try {
       cast(surface);
       show("hidden");
@@ -1879,6 +1940,329 @@ describe("useFishingGame strike timing", () => {
     }
   });
 
+  function frame(ms: number) {
+    now += ms;
+    act(() => frames.at(-1)!(now));
+  }
+
+  it.each(["pointer", "key", "toggle"])("pauses the fight clock and releases held controls without blur (%s)", (input) => {
+    const surface = mount();
+    if (input === "toggle") updateSettings({ reelMode: "toggle" });
+    try {
+      step.mockReturnValueOnce("fighting");
+      castAndFight(surface, 1);
+      if (input === "key") {
+        act(() => window.dispatchEvent(pointer("pointerup")));
+        act(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" })));
+      }
+      act(() => surface.querySelector("[data-steer]")!.dispatchEvent(pointer("pointerdown", 2)));
+      step.mockReturnValueOnce("fighting");
+      frame(16);
+      expect(step).toHaveBeenLastCalledWith(516, 0.016, true, -1, "normal");
+      for (let pause = 0; pause < 2; pause++) {
+        show("hidden");
+        const resumeAt = now + 10_000;
+        if (pause === 1) frame(5_000);
+        now = resumeAt;
+        show("visible");
+        frame(50);
+        expect(step).toHaveBeenCalledTimes(2 + pause);
+        step.mockReturnValueOnce("fighting");
+        frame(16);
+        expect(step).toHaveBeenLastCalledWith(532 + pause * 16, 0.016, input === "toggle", 0, "normal");
+      }
+    } finally {
+      show("visible");
+      updateSettings({ reelMode: "hold" });
+    }
+  });
+
+  async function atNet(headUp = true, strike?: PointerEvent) {
+    const real = await vi.importActual<typeof import("./fight")>("./fight");
+    const surface = mount();
+    vi.mocked(pickBite).mockReturnValueOnce(FISH.find((fish) => fish.id === "smallmouth-bass")!);
+    vi.mocked(makeFight).mockImplementationOnce((...args) => {
+      const runtime = real.makeFight(...args);
+      runtime.sim.line = 0;
+      return runtime;
+    });
+    castAndFight(surface, 1, strike);
+    const result = vi.mocked(makeFight).mock.results.at(-1);
+    if (result?.type !== "return") throw new Error("Expected a fight at the net");
+    const runtime = result.value;
+    if (headUp) frame(real.NET_HEAD_EVERY_MS - real.NET_HEAD_MS + 50);
+    expect(runtime.sim.netHead).toBe(headUp);
+    return { surface, runtime };
+  }
+
+  it("counts a new strike on the first frame back with the fish's head up at the net", async () => {
+    const { surface } = await atNet();
+    show("hidden");
+    now += 10_000;
+    show("visible");
+    act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
+    act(() => frames.at(-1)!(now));
+    act(() => window.dispatchEvent(pointer("pointerup", 2)));
+    expect(phase()).toBe("result:landed");
+  });
+
+  describe.each(["hold", "toggle"] as const)("two fingers in a fight (%s)", (reelMode) => {
+    function touch(target: EventTarget, pointerId: number, type: "pointerdown" | "pointerup" | "pointercancel" = "pointerdown") {
+      const event = new PointerEvent(type, { bubbles: true, pointerType: "touch", pointerId, isPrimary: pointerId === 2 });
+      act(() => void target.dispatchEvent(event));
+    }
+
+    function start() {
+      const surface = mount();
+      updateSettings({ reelMode });
+      step.mockReturnValueOnce("fighting");
+      castAndFight(surface, 1);
+      act(() => window.dispatchEvent(pointer("pointerup")));
+      if (reelMode === "toggle") {
+        touch(surface, 2);
+        touch(window, 2, "pointerup");
+      }
+      return surface;
+    }
+
+    function checkFrame(reeling: boolean, steer: number) {
+      now += 16;
+      step.mockReturnValueOnce("fighting");
+      act(() => frames.at(-1)!(now));
+      expect(step).toHaveBeenLastCalledWith(now, 0.016, reeling, steer, "normal");
+    }
+
+    afterEach(() => {
+      show("visible");
+      updateSettings({ reelMode: "hold" });
+    });
+
+    it.each([-1, 1])("reels and steers %i, releasing either finger independently", (side) => {
+      const surface = start();
+      const button = surface.querySelector(`[data-steer="${side}"]`)!;
+      touch(surface, 2);
+      touch(button, 3);
+      touch(surface.querySelector(`[data-steer="${-side}"]`)!, 4);
+      touch(window, 4, "pointercancel");
+      checkFrame(true, side);
+      touch(window, 3, "pointerup");
+      checkFrame(true, 0);
+      touch(button, 5);
+      touch(window, 2, "pointerup");
+      checkFrame(reelMode === "toggle", side);
+      touch(window, 5, "pointerup");
+      checkFrame(reelMode === "toggle", 0);
+    });
+
+    it.each(["water", "thumb"])("steers first, then reels with the %s", (source) => {
+      const surface = start();
+      touch(surface.querySelector("[data-steer]")!, 2);
+      touch(source === "water" ? surface : surface.querySelector("[data-thumb-strike]")!, 3);
+      checkFrame(true, -1);
+      touch(window, 2, "pointerup");
+      checkFrame(true, 0);
+      touch(window, 3, "pointerup");
+      checkFrame(reelMode === "toggle", 0);
+    });
+
+    it.each(["reel", "steer", "blur", "hidden"])("releases both controls on interruption (%s)", (reason) => {
+      const surface = start();
+      touch(surface.querySelector("[data-thumb-strike]")!, 2);
+      touch(surface.querySelector("[data-steer]")!, 3);
+      checkFrame(true, -1);
+      if (reason === "hidden") {
+        show("hidden");
+        show("visible");
+        act(() => frames.at(-1)!(now));
+      } else if (reason === "blur") act(() => window.dispatchEvent(new Event("blur")));
+      else touch(window, reason === "reel" ? 2 : 3, "pointercancel");
+      checkFrame(false, 0);
+    });
+
+    it("ignores another finger on water even while steering", () => {
+      const surface = start();
+      touch(surface, 2);
+      touch(surface, 3);
+      checkFrame(true, 0);
+      touch(window, 3, "pointerup");
+      touch(surface.querySelector("[data-steer]")!, 4);
+      touch(surface, 5);
+      checkFrame(true, -1);
+      touch(window, 5, "pointerup");
+      touch(window, 2, "pointerup");
+      checkFrame(reelMode === "toggle", -1);
+      touch(surface, 6);
+      checkFrame(reelMode === "hold", -1);
+    });
+
+    it("ignores a second finger on water at the net but takes a new tap while steering", async () => {
+      updateSettings({ reelMode });
+      const strike = new PointerEvent("pointerdown", { bubbles: true, pointerType: "touch", pointerId: 2, isPrimary: true });
+      const { surface, runtime } = await atNet(false, strike);
+      touch(surface, 3);
+      touch(window, 3, "pointerup");
+      frame(50);
+      expect(runtime.sim.netting).toBe(true);
+      expect(runtime.performance.netMisses ?? 0).toBe(0);
+      touch(surface.querySelector("[data-steer]")!, 4);
+      touch(window, 2, "pointerup");
+      touch(surface, 5);
+      touch(window, 5, "pointerup");
+      frame(50);
+      expect(runtime.performance.netMisses).toBe(1);
+    });
+
+    it("drops only the active pair's net strike, ignoring a third finger on water", async () => {
+      updateSettings({ reelMode });
+      const { surface, runtime } = await atNet(false);
+      act(() => window.dispatchEvent(pointer("pointerup")));
+      touch(surface, 2);
+      touch(surface.querySelector("[data-steer]")!, 3);
+      touch(surface, 4);
+      touch(window, 4, "pointerup");
+      touch(window, 3, "pointercancel");
+      frame(50);
+      expect(runtime.sim.netting).toBe(true);
+      expect(runtime.performance.netMisses ?? 0).toBe(0);
+    });
+
+    it("keeps a completed net tap when a later pair is cancelled", async () => {
+      updateSettings({ reelMode });
+      const { surface } = await atNet();
+      act(() => window.dispatchEvent(pointer("pointerup")));
+      touch(surface.querySelector("[data-steer]")!, 2);
+      touch(surface, 3);
+      touch(window, 3, "pointerup");
+      touch(surface, 4);
+      touch(window, 2, "pointercancel");
+      frame(50);
+      expect(phase()).toBe("result:landed");
+    });
+  });
+
+  describe.each(["hold", "toggle"] as const)("between frames at the net (%s)", (reelMode) => {
+    async function releaseAtNet(headUp = true) {
+      updateSettings({ reelMode });
+      const game = await atNet(headUp);
+      act(() => window.dispatchEvent(pointer("pointerup")));
+      return game;
+    }
+
+    afterEach(() => {
+      show("visible");
+      updateSettings({ reelMode: "hold" });
+    });
+
+    const inputs = ["touch", "mouse", "thumb", "Space"] as const;
+    function tap(surface: HTMLDivElement, input: typeof inputs[number]) {
+      now += 8;
+      if (input === "Space") {
+        act(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" })));
+        now += 32;
+        act(() => window.dispatchEvent(new KeyboardEvent("keyup", { code: "Space" })));
+      } else {
+        const target = input === "thumb" ? surface.querySelector("[data-thumb-strike]")! : surface;
+        const down = pointer("pointerdown", 2);
+        Object.defineProperty(down, "pointerType", { value: input === "mouse" ? "mouse" : "touch" });
+        act(() => target.dispatchEvent(down));
+        now += 32;
+        act(() => window.dispatchEvent(pointer("pointerup", 2)));
+      }
+    }
+
+    it.each(inputs)("lands on a 32 ms %s tap at 20 fps", async (input) => {
+      const { surface } = await releaseAtNet();
+      frame(50);
+      tap(surface, input);
+      frame(10);
+      expect(phase()).toBe("result:landed");
+    });
+
+    it("counts a release and new press before the next frame", async () => {
+      const { surface } = await releaseAtNet();
+      act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
+      frame(50);
+      expect(phase()).toBe("result:landed");
+    });
+
+    it.each(inputs)("counts one miss on a 32 ms %s tap just after reaching the net", async (input) => {
+      const { surface, runtime } = await releaseAtNet(false);
+      tap(surface, input);
+      frame(10);
+      expect(runtime.sim.netting).toBe(false);
+      expect(runtime.sim.line).toBeGreaterThan(0);
+      if (reelMode === "hold") act(() => surface.dispatchEvent(pointer("pointerdown", 3)));
+      runtime.sim.line = 0.001;
+      frame(50);
+      frame(50);
+      expect(runtime.sim.netting).toBe(true);
+      expect(runtime.performance.netMisses).toBe(1);
+    });
+
+    it.each(["pointercancel", "blur", "hidden", "background input"])("discards a strike on %s", async (reason) => {
+      const { surface } = await releaseAtNet();
+      frame(50);
+      act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
+      if (reason === "hidden" || reason === "background input") {
+        show("hidden");
+        if (reason === "background input") act(() => surface.dispatchEvent(pointer("pointerdown", 3)));
+        show("visible");
+      } else if (reason === "blur") act(() => window.dispatchEvent(new Event("blur")));
+      else act(() => window.dispatchEvent(pointer("pointercancel", 2)));
+      frame(50);
+      frame(50);
+      expect(phase()).toBe("fight:none");
+    });
+
+    it("keeps a completed tap when the next press with the same pointer is cancelled", async () => {
+      const { surface } = await releaseAtNet();
+      act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
+      act(() => window.dispatchEvent(pointer("pointerup", 2)));
+      act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
+      act(() => window.dispatchEvent(pointer("pointercancel", 2)));
+      frame(50);
+      expect(phase()).toBe("result:landed");
+    });
+  });
+
+  it("keeps the reel sound on time when hidden before the first fight frame", () => {
+    const surface = mount();
+    cast(surface);
+    act(() => vi.advanceTimersByTime(2_201));
+    act(() => surface.dispatchEvent(pointer("pointerdown", 2)));
+    show("hidden");
+    now += 10_000;
+    show("visible");
+    act(() => frames.at(-1)!(now));
+    vi.mocked(fx.reel).mockClear();
+    act(() => surface.dispatchEvent(pointer("pointerdown", 3)));
+    step.mockReturnValueOnce("fighting");
+    frame(16);
+    expect(fx.reel).toHaveBeenCalledOnce();
+  });
+
+  it("keeps the remaining time before an underpowered line snaps", () => {
+    const surface = mount(undefined, { ...profile, strength: 1 });
+    vi.mocked(pickBite).mockReturnValueOnce(FISH.find((fish) => fish.id === "smallmouth-bass")!);
+    castAndFight(surface, 1);
+    const wait = (ms: number) => {
+      now += ms;
+      act(() => vi.advanceTimersByTime(ms));
+    };
+    wait(400);
+    show("hidden");
+    try {
+      wait(10_000);
+      expect(phase()).toBe("fight:none");
+    } finally {
+      show("visible");
+    }
+    wait(999);
+    expect(phase()).toBe("fight:none");
+    wait(1);
+    expect(phase()).toBe("idle:broke");
+  });
+
   it("strikes and reels from the thumb button, but never casts from it", () => {
     const surface = mount();
     const thumb = surface.querySelector<HTMLButtonElement>("[data-thumb-strike]")!;
@@ -1893,6 +2277,58 @@ describe("useFishingGame strike timing", () => {
     now += 16;
     act(() => frames.at(-1)!(now));
     expect(step).toHaveBeenLastCalledWith(expect.any(Number), expect.any(Number), true, 0, "normal");
+  });
+
+  const controls = ["button", "a", "input", "select", "textarea"] as const;
+  function focusControl(surface: HTMLElement, tag: typeof controls[number]) {
+    const control = document.createElement(tag);
+    if (tag === "a") control.setAttribute("href", "/book");
+    surface.append(control);
+    control.focus();
+    expect(document.activeElement).toBe(control);
+    return control;
+  }
+
+  it.each(controls)("leaves Space pressed on a focused <%s> to the control", (tag) => {
+    const control = focusControl(mount(), tag);
+    const down = new KeyboardEvent("keydown", { code: "Space", bubbles: true, cancelable: true });
+    act(() => control.dispatchEvent(down));
+    expect(down.defaultPrevented).toBe(false);
+    expect(phase()).toBe("idle:none");
+  });
+
+  it.each(controls)("releases a Space cast after focus moves to <%s>", (tag) => {
+    const surface = mount();
+    const space = { code: "Space", bubbles: true, cancelable: true };
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", space)));
+    const control = focusControl(surface, tag);
+    const repeat = new KeyboardEvent("keydown", { ...space, repeat: true });
+    act(() => control.dispatchEvent(repeat));
+    expect(phase()).toBe("casting:none");
+    now += 500;
+    const up = new KeyboardEvent("keyup", space);
+    act(() => control.dispatchEvent(up));
+    expect(phase()).toBe("waiting:none");
+    expect(repeat.defaultPrevented).toBe(true);
+    expect(up.defaultPrevented).toBe(true);
+  });
+
+  it.each(["button", "a"] as const)("stops reeling when Space is released over a focused <%s>", (tag) => {
+    const surface = mount();
+    cast(surface);
+    act(() => vi.advanceTimersByTime(2_201));
+    const checkFrame = (reeling: boolean) => {
+      step.mockReturnValueOnce("fighting");
+      frame(16);
+      expect(step).toHaveBeenLastCalledWith(now, expect.any(Number), reeling, 0, "normal");
+    };
+    act(() => window.dispatchEvent(new KeyboardEvent("keydown", { code: "Space" })));
+    checkFrame(true);
+    const control = focusControl(surface, tag);
+    const up = new KeyboardEvent("keyup", { code: "Space", bubbles: true, cancelable: true });
+    act(() => control.dispatchEvent(up));
+    expect(up.defaultPrevented).toBe(false);
+    checkFrame(false);
   });
 
   it("pulls the rod with ← → or A D and a held side button in a fight, and lets go when they do", () => {
