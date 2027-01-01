@@ -18,7 +18,12 @@ export function LakeRain({ light, wind = NO_WIND }: { light: number; wind?: { x:
   const scratch = useMemo(() => new THREE.Object3D(), []);
   const still = useReducedMotion();
   const streakGeo = useMemo(() => new THREE.PlaneGeometry(0.035, 1), []);
-  const ringGeo = useMemo(() => new THREE.RingGeometry(0.86, 1, 24), []);
+  const ringGeo = useMemo(() => {
+    const geometry = new THREE.RingGeometry(0.86, 1, 24);
+    const colors = new THREE.InstancedBufferAttribute(new Float32Array(RAIN_COUNT * 4).fill(1), 4);
+    geometry.setAttribute("color", colors.setUsage(THREE.DynamicDrawUsage));
+    return geometry;
+  }, []);
   const streakMat = useMemo(
     () =>
       new THREE.MeshBasicMaterial({
@@ -36,6 +41,7 @@ export function LakeRain({ light, wind = NO_WIND }: { light: number; wind?: { x:
     () =>
       new THREE.MeshBasicMaterial({
         color: RING_COLOR,
+        vertexColors: true,
         transparent: true,
         opacity: 0.32,
         depthWrite: false,
@@ -71,6 +77,7 @@ export function LakeRain({ light, wind = NO_WIND }: { light: number; wind?: { x:
     if (!streak || !ring) return;
     // Lite particles keep every other drop, so the shower thins evenly instead of leaving a gap.
     const stride = settings.particles === "lite" ? 2 : 1;
+    const colors = ringGeo.getAttribute("color");
     let slot = 0;
     for (let i = 0; i < RAIN_COUNT; i += stride, slot += 1) {
       const drop = rainStreak(i, at, wind);
@@ -91,6 +98,7 @@ export function LakeRain({ light, wind = NO_WIND }: { light: number; wind?: { x:
 
       const splash = rainRipple(i, at);
       if (splash) {
+        colors.setW(slot, 1 - THREE.MathUtils.smoothstep(splash.open, 0.6, 1));
         const swell = still ? waterHeight(splash.x, splash.z, time) - waterHeight(splash.x, splash.z, at) : 0;
         scratch.position.set(splash.x, splash.y + swell, splash.z);
         scratch.rotation.set(-Math.PI / 2, 0, 0);
@@ -105,6 +113,7 @@ export function LakeRain({ light, wind = NO_WIND }: { light: number; wind?: { x:
     ring.count = slot;
     streak.instanceMatrix.needsUpdate = true;
     ring.instanceMatrix.needsUpdate = true;
+    colors.needsUpdate = true;
   });
 
   return (

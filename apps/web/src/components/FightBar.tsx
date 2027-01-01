@@ -47,12 +47,15 @@ const HEAVY_LINE_COVER_DRAG: Record<Drag, string> = {
 
 export function FightBar({ fight, sim, performance, best = null, note = null, cleanRun = 0 }: Props) {
   const { reelMode, drag } = useSettings();
+  const canTurn = canTurnRuns(fight.species.challenge);
+  const softMouth = SOFT_MOUTHS.has(fight.species.id);
+  const frayed = sim.current?.frayed;
   /** Where the line breaks on the tension bar: short of its end for a frayed or a light line. */
-  const snapMark = (sim.current?.frayed ? FRAYED_SNAP : 1) * LINE_SNAP[fight.line ?? "standard"];
+  const snapMark = (frayed ? FRAYED_SNAP : 1) * LINE_SNAP[fight.line ?? "standard"];
   const dragLines =
     fight.line === "light"
       ? LIGHT_LINE_DRAG
-      : fight.line === "heavy" && canTurnRuns(fight.species.challenge) && (fight.water === "weeds" || wrapsLine(fight.water))
+      : fight.line === "heavy" && canTurn && (fight.water === "weeds" || wrapsLine(fight.water))
         ? HEAVY_LINE_COVER_DRAG
         : DRAG_LINE;
   const t = useT();
@@ -256,7 +259,7 @@ export function FightBar({ fight, sim, performance, best = null, note = null, cl
             <i className="tick" style={{ left: `${TIGHT_TENSION * 100}%` }} />
             <i className="tick tick-red" style={{ left: `${RED_TENSION * 100}%` }} />
             {/* A frayed line breaks here, short of the bar's end. */}
-            {snapMark < 1 && <i className="tick tick-frayed" style={{ left: `${snapMark * 100}%` }} title={sim.current?.frayed ? t("Frayed line: it snaps here") : t("Light line: it snaps here")} />}
+            {snapMark < 1 && <i className="tick tick-frayed" style={{ left: `${snapMark * 100}%` }} title={frayed ? t("Frayed line: it snaps here") : t("Light line: it snaps here")} />}
             <i ref={peakMark} className="peak" hidden />
           </div>
           <span className="fight-label" id="fight-line-label">
@@ -275,7 +278,7 @@ export function FightBar({ fight, sim, performance, best = null, note = null, cl
           <p ref={status} className="fight-status" role="status" aria-live="assertive">
             {lines[0]}
           </p>
-          {canTurnRuns(fight.species.challenge) && (
+          {canTurn && (
           <p ref={steerLine} className="fight-steer" data-call="calm">
             <span data-for="calm">
               <span className="on-pointer">{t("Turn a run: hold ← A or → D the other way")}</span>
@@ -310,57 +313,64 @@ export function FightBar({ fight, sim, performance, best = null, note = null, cl
             </span>
           </p>
           )}
-          {fight.water === "weeds" && !fight.pads && <p className="fight-water">{t("Reeds: turn every run, or it goes into the weeds")}</p>}
-          {fight.water === "weeds" && fight.pads && <p className="fight-water">{t("Lily pads: turn every run, or it dives into the pad stems")}</p>}
-          {fight.water === "current" && <p className="fight-water">{t("Inlet: the current takes line while you rest, and helps a run downstream")}</p>}
-          {fight.water === "deep" && <p className="fight-water">{t("Drop-off: runs dive and pull harder, but tire the fish faster")}</p>}
-          {fight.water === "rocks" && !fight.edge && <p className="fight-water">{t("Point: turn every run; reeling while it drags over the rocks frays the line")}</p>}
-          {fight.line === "light" && (
-            <p className="fight-water">
-              {canTurnRuns(fight.species.challenge) && fight.weedFrays
-                ? t("Light line: it snaps sooner, and the weed stems fray it if the fish goes in, so turn every run")
-                : t("Light line: it snaps sooner, so keep out of the red")}
-            </p>
-          )}
-          {fight.line === "heavy" && (
-            <p className="fight-water">
-              {canTurnRuns(fight.species.challenge) && fight.water === "weeds"
-                ? t("Heavy line: it holds more strain before it snaps, and pulls the fish out of the weeds in half the time")
-                : canTurnRuns(fight.species.challenge) && wrapsLine(fight.water)
-                  ? t("Heavy line: it holds more strain before it snaps, and a wrapped line comes free in half the time")
-                  : t("Heavy line: it holds more strain before it snaps")}
-            </p>
-          )}
-          {fight.wired && <p className="fight-water">{t("Wire leader: its teeth can't fray the line")}</p>}
-          {fight.rising && LEAPERS.has(fight.species.id) && <p className="fight-water">{t("Risen to the hatch: it is at the top already, so its first run is a leap — bow")}</p>}
-          {fight.lantern && !NET_SHY.has(fight.species.id) && <p className="fight-water">{t("Lantern light: it will see the net in the light and bolt from it once, so be ready to bring it back")}</p>}
-          {fight.fired && <p className="fight-water">{t("Fired up on the fry: its first run doesn't tire it at all")}</p>}
-          {fight.hookWise && !fight.fired && <p className="fight-water">{t("It has felt the hook before: its first run doesn't tire it at all")}</p>}
-          {fight.foam && <p className="fight-water">{t("Foam lane: the wind's drift is strongest here, so a slack line drifts out faster still")}</p>}
-          {fight.bed && <p className="fight-water">{t("Egg raider: chased off the beds by the sunfish, its first run is the long one")}</p>}
-          {fight.edge && <p className="fight-water">{t("Rock edge: runs dive off the ledge, pulling harder but tiring the fish faster")}</p>}
-          {fight.weedBall && <p className="fight-water">{t("Duckweed: a ball of weed on the line slows the reel till its first run strips it off")}</p>}
-          {fight.farRock && canTurnRuns(fight.species.challenge) && <p className="fight-water">{t("Far rock: turn every run; reeling while it drags round the rock frays the line")}</p>}
-          {fight.water === "pilings" && canTurnRuns(fight.species.challenge) && <p className="fight-water">{t("Dock: turn every run, or it wraps the line round a piling and frays it")}</p>}
-          {fight.water === "log" && canTurnRuns(fight.species.challenge) && <p className="fight-water">{t("Sunken log: turn every run, or it wraps the line round the log and frays it")}</p>}
-          {fight.water === "boat" && (
-            <p className="fight-water">
-              {fight.windy === "strong"
-                ? t("Boat: the strong wind holds the hull back on its anchor line, so it follows a run less and runs take more line")
-                : t("Boat: it swings to follow a run, so runs take less line")}
-            </p>
-          )}
-          {fight.lightHook && !SOFT_MOUTHS.has(fight.species.id) && <p className="fight-water">{t("Hooked light: reel in the red and the hook pulls out")}</p>}
-          {habits.map((line) => (
-            <p key={line} className="fight-water fight-habit">
-              {line}
-            </p>
-          ))}
-          {fight.windy && (
-            <p className="fight-water fight-wind">
-              {fight.windy === "strong" ? t("Strong wind: a slack line drifts out much faster") : t("Breezy: a slack line drifts out faster")}
-            </p>
-          )}
+          <div className="fight-conditions">
+            {fight.water === "weeds" && !fight.pads && <p className="fight-water fight-risk">{t("Reeds: turn every run, or it goes into the weeds")}</p>}
+            {fight.water === "weeds" && fight.pads && <p className="fight-water fight-risk">{t("Lily pads: turn every run, or it dives into the pad stems")}</p>}
+            {fight.water === "current" && <p className="fight-water fight-risk">{t("Inlet: the current takes line while you rest, and helps a run downstream")}</p>}
+            {fight.water === "deep" && <p className="fight-water">{t("Drop-off: runs dive and pull harder, but tire the fish faster")}</p>}
+            {fight.water === "rocks" && !fight.edge && <p className="fight-water fight-risk">{t("Point: turn every run; reeling while it drags over the rocks frays the line")}</p>}
+            {fight.line === "light" && (
+              <p className="fight-water fight-risk">
+                {canTurn && fight.weedFrays
+                  ? t("Light line: it snaps sooner, and the weed stems fray it if the fish goes in, so turn every run")
+                  : t("Light line: it snaps sooner, so keep out of the red")}
+              </p>
+            )}
+            {fight.line === "heavy" && (
+              <p className="fight-water">
+                {canTurn && fight.water === "weeds"
+                  ? t("Heavy line: it holds more strain before it snaps, and pulls the fish out of the weeds in half the time")
+                  : canTurn && wrapsLine(fight.water)
+                    ? t("Heavy line: it holds more strain before it snaps, and a wrapped line comes free in half the time")
+                    : t("Heavy line: it holds more strain before it snaps")}
+              </p>
+            )}
+            {fight.wired && <p className="fight-water">{t("Wire leader: its teeth can't fray the line")}</p>}
+            {fight.rising && LEAPERS.has(fight.species.id) && <p className="fight-water">{t("Risen to the hatch: it is at the top already, so its first run is a leap — bow")}</p>}
+            {fight.lantern && !NET_SHY.has(fight.species.id) && <p className="fight-water">{t("Lantern light: it will see the net in the light and bolt from it once, so be ready to bring it back")}</p>}
+            {fight.fired && <p className="fight-water">{t("Fired up on the fry: its first run doesn't tire it at all")}</p>}
+            {fight.hookWise && !fight.fired && <p className="fight-water">{t("It has felt the hook before: its first run doesn't tire it at all")}</p>}
+            {fight.foam && <p className="fight-water fight-risk">{t("Foam lane: the wind's drift is strongest here, so a slack line drifts out faster still")}</p>}
+            {fight.bed && <p className="fight-water">{t("Egg raider: chased off the beds by the sunfish, its first run is the long one")}</p>}
+            {fight.edge && <p className="fight-water fight-risk">{t("Rock edge: runs dive off the ledge, pulling harder but tiring the fish faster")}</p>}
+            {fight.weedBall && <p className="fight-water fight-risk">{t("Duckweed: a ball of weed on the line slows the reel till its first run strips it off")}</p>}
+            {fight.farRock && canTurn && <p className="fight-water fight-risk">{t("Far rock: turn every run; reeling while it drags round the rock frays the line")}</p>}
+            {fight.water === "pilings" && canTurn && <p className="fight-water fight-risk">{t("Dock: turn every run, or it wraps the line round a piling and frays it")}</p>}
+            {fight.water === "log" && canTurn && <p className="fight-water fight-risk">{t("Sunken log: turn every run, or it wraps the line round the log and frays it")}</p>}
+            {fight.water === "boat" && (
+              <p className="fight-water">
+                {fight.windy === "strong"
+                  ? t("Boat: the strong wind holds the hull back on its anchor line, so it follows a run less and runs take more line")
+                  : t("Boat: it swings to follow a run, so runs take less line")}
+              </p>
+            )}
+            {frayed && <p className="fight-water fight-risk fight-wide">{t("line frayed")}</p>}
+            {fight.lightHook && (
+              <p className={softMouth ? "fight-water fight-risk fight-wide" : "fight-water fight-risk"}>
+                {t("Hooked light: reel in the red and the hook pulls out")}
+              </p>
+            )}
+            {habits.map((line) => (
+              <p key={line} className={softMouth && !fight.lightHook ? "fight-water fight-habit fight-risk" : "fight-water fight-habit"}>
+                {line}
+              </p>
+            ))}
+            {fight.windy && (
+              <p className="fight-water fight-wind fight-risk">
+                {fight.windy === "strong" ? t("Strong wind: a slack line drifts out much faster") : t("Breezy: a slack line drifts out faster")}
+              </p>
+            )}
+          </div>
           <p className="fight-drag">
             <button
               type="button"

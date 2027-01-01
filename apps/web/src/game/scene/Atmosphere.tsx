@@ -10,14 +10,21 @@ const FIREFLY_COLOR = "#e4f58c";
 const FIREFLY_SIZE = 0.5;
 
 /** A round soft spot, bright in the middle; shared by the firefly halos and the mist puffs. */
-export function makeSoftSpotTexture(inner: number) {
+export function makeSoftSpotTexture(inner: number | "firefly") {
   const canvas = document.createElement("canvas");
   canvas.width = 64;
   canvas.height = 64;
   const ctx = canvas.getContext("2d")!;
   const gradient = ctx.createRadialGradient(32, 32, 0, 32, 32, 32);
   gradient.addColorStop(0, "rgba(255,255,255,1)");
-  gradient.addColorStop(inner, "rgba(255,255,255,0.45)");
+  if (inner === "firefly") {
+    gradient.addColorStop(0.07, "rgba(255,255,255,0.98)");
+    gradient.addColorStop(0.16, "rgba(255,255,255,0.34)");
+    gradient.addColorStop(0.36, "rgba(255,255,255,0.15)");
+    gradient.addColorStop(0.7, "rgba(255,255,255,0.04)");
+  } else {
+    gradient.addColorStop(inner, "rgba(255,255,255,0.45)");
+  }
   gradient.addColorStop(1, "rgba(255,255,255,0)");
   ctx.fillStyle = gradient;
   ctx.fillRect(0, 0, 64, 64);
@@ -32,7 +39,7 @@ export function Fireflies() {
   const color = useMemo(() => new THREE.Color(), []);
   const base = useMemo(() => new THREE.Color(FIREFLY_COLOR), []);
   const geometry = useMemo(() => new THREE.PlaneGeometry(1, 1), []);
-  const texture = useMemo(() => makeSoftSpotTexture(0.18), []);
+  const texture = useMemo(() => makeSoftSpotTexture("firefly"), []);
   const material = useMemo(
     () =>
       new THREE.MeshBasicMaterial({

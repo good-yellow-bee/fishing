@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { readFileSync } from "node:fs";
 import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +43,29 @@ afterEach(() => {
   container = null;
   frames = [];
   vi.unstubAllGlobals();
+});
+
+describe("FightBar across the top of the lake", () => {
+  it("only replaces the header in a fight on a tablet or larger screen", () => {
+    const css = readFileSync(`${import.meta.dirname}/../index.css`, "utf8");
+    const wide = css.split("@media (min-width: 768px) and (min-height: 501px) {")[1]?.split("\n}")[0];
+    expect(wide).toMatch(/\.scene-wrap\[data-phase="fight"\] \.fight-bar \{[^}]*top:/);
+    expect(wide).toMatch(/\.hud:has\(\+ \.scene-wrap\[data-phase="fight"\]\) \.hud-stats \{[^}]*position: absolute/);
+    expect(wide).toContain(".hud-stats > :not(.hud-link)");
+    expect(wide).toMatch(/\.fight-risk \{[^}]*display: inline/);
+    expect(wide).toMatch(/\.scene-wrap\[data-phase="fight"\] \.walkthrough-skip \{[^}]*position: static/);
+    expect(wide).toMatch(/:is\(\.walkthrough, \.fight-controls, \.fight-note\) \{[^}]*position: fixed/);
+  });
+
+  it("keeps cover, wind, light hook and fraying warnings apart from habits and the hookset note", () => {
+    mount(null);
+    sim.current.frayed = true;
+    const species = FISH.find((fish) => fish.id === "smallmouth-bass")!;
+    act(() => root!.render(<FightBar fight={{ species, weight: 2, underpowered: false, water: "pilings", windy: "strong", lightHook: true }} sim={sim} performance={{ current: null }} note="Hooked light" />));
+    const warnings = [...container!.querySelectorAll(".fight-risk")].map((line) => line.textContent);
+    expect(warnings).toEqual(expect.arrayContaining([expect.stringMatching(/piling/), expect.stringMatching(/Strong wind/), expect.stringMatching(/Hooked light:/), "line frayed"]));
+    expect(container!.querySelector(".fight-habit.fight-risk")).toBeNull();
+  });
 });
 
 describe("FightBar hookset note", () => {
@@ -157,19 +181,26 @@ describe("FightBar for screen readers", () => {
     sim.current.tension = 0.62;
     sim.current.line = 0.25;
     frame();
-    const [tension, line] = [...container!.querySelectorAll('[role="meter"]')];
-    expect(tension!.getAttribute("aria-valuenow")).toBe("62");
-    expect(line!.getAttribute("aria-valuenow")).toBe("75");
-    const status = container!.querySelector('.fight-status[role="status"]')!;
+    const meters = [...container!.querySelectorAll('[role="meter"]')];
+    expect(meters.map((meter) => document.getElementById(meter.getAttribute("aria-labelledby")!)?.firstChild?.textContent)).toEqual(["Tension", "Line in"]);
+    expect(meters.map((meter) => meter.getAttribute("aria-valuenow"))).toEqual(["62", "75"]);
+    for (const selector of [".fight-zone", ".fight-stamina", ".fight-short"]) {
+      expect(container!.querySelector(selector)?.getAttribute("aria-hidden")).toBe("true");
+    }
+    const calls = container!.querySelectorAll('.fight-status[role="status"][aria-live="assertive"]');
+    expect(calls).toHaveLength(1);
+    const status = calls[0]!;
     const said = status.textContent;
-    let writes = 0;
-    new MutationObserver((records) => (writes += records.length)).observe(status, { childList: true, characterData: true, subtree: true });
+    const observer = new MutationObserver(() => {});
+    observer.observe(status, { childList: true, characterData: true, subtree: true });
+    frame();
+    expect(observer.takeRecords()).toHaveLength(0);
+    sim.current.surge = 2;
     frame();
     frame();
-    return Promise.resolve().then(() => {
-      expect(writes).toBe(0);
-      expect(status.textContent).toBe(said);
-    });
+    expect(observer.takeRecords()).toHaveLength(1);
+    expect(status.textContent).not.toBe(said);
+    observer.disconnect();
   });
 
   it("says how much fight the fish has left beside the line bar and in the line meter", () => {
@@ -201,6 +232,7 @@ describe("FightBar for screen readers", () => {
     frame();
     expect(word().hidden).toBe(false);
     expect(word().textContent).toBe("Running out of line!");
+    expect(word().getAttribute("aria-hidden")).toBe("true");
     expect(container!.querySelector<HTMLElement>(".fight-stamina")!.hidden).toBe(true);
     expect(line()).toMatch(/Running out of line!$/);
     sim.current.line = 0.6;
@@ -433,13 +465,14 @@ describe("FightBar for screen readers", () => {
     expect(container!.textContent).not.toContain("Soft mouth");
   });
 
-  it("warns that a fish hooked light can pull free, unless its soft mouth already says so", () => {
+  it("distinguishes a light hook from a soft mouth on the wide bar without repeating the warning on phones", () => {
     mount({ peakTension: 0.3, maxLine: 1 }, false, trout);
     expect(container!.textContent).not.toContain("Hooked light");
     act(() => root!.render(<FightBar fight={{ species: trout, weight: 0.8, underpowered: false, lightHook: true }} sim={sim} performance={{ current: { peakTension: 0.3, maxLine: 1 } }} />));
     expect(container!.textContent).toContain("Hooked light: reel in the red and the hook pulls out");
     act(() => root!.render(<FightBar fight={{ species: whitefish, weight: 0.8, underpowered: false, lightHook: true }} sim={sim} performance={{ current: { peakTension: 0.3, maxLine: 1 } }} />));
-    expect(container!.textContent).not.toContain("Hooked light");
+    expect(container!.querySelector(".fight-risk.fight-wide")?.textContent).toContain("Hooked light:");
+    expect(container!.querySelector(".fight-habit:not(.fight-risk)")?.textContent).toContain("Soft mouth");
   });
 
   it("says a strong angler lifts a bottom-sticker in one pump", () => {

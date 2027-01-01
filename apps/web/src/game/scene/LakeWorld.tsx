@@ -230,8 +230,9 @@ import { DuckweedFilm } from "./DuckweedFilm";
 import { SNOW_BAND } from "./shoreIce";
 import { duckweedAmount } from "./duckweedBeds";
 import { pollenAmount } from "./pollenDrift";
-import { bankMirrorStrength, mirrorStale } from "./mirrorImage";
-import { ROAD_RELAY, SUN_ROAD_FAR, SUN_ROAD_NEAR, roadBands, roadFrom } from "./glintRoad";
+import { bankMirrorStrength } from "./mirrorImage";
+import { GLINT_ORDER, SUN_ROAD_FAR, SUN_ROAD_NEAR, roadBands } from "./glintRoad";
+import { makeStreakTexture } from "./glintStreak";
 import { DRAGONFLY_COUNT, dragonfliesOut, dragonfly } from "./dragonflies";
 import { duckFlush, duckReturn, lastSplash, stepDuck, type DuckState } from "./duckFlush";
 import { DABBLE_TIP, dabble } from "./duckDabble";
@@ -244,7 +245,7 @@ import { fx } from "../fx";
 import { useSettings } from "../settings";
 import { BOAT_DECK, boat, boatPathPoint } from "./boat";
 import { CREEK_BANK, CREEK_HALF_WIDTH, CREEK_ROCKS, creekRibbon, nearCreek } from "./creek";
-import { bedColor, bedHeight, causticStrength, glitterDirection, glitterOnWater, waterDepthColor, waterHeight, surfaceScroll, waterShoreWeight, chopBasis, writeChop } from "./water";
+import { bedColor, bedHeight, causticStrength, glitterDirection, waterDepthColor, waterHeight, waterHeightWithShoreWeight, surfaceScroll, waterShoreWeight, chopBasis, writeChop } from "./water";
 import { DockFrost } from "./DockFrost";
 import { WindowGlow } from "./WindowGlow";
 import { HillHedges } from "./HillHedges";
@@ -471,6 +472,7 @@ export type WeatherLook = {
   /** How bright the disc's glow is: the moon's light at night, full by day. */
   discGlow: number;
   fog: string;
+  hillLight: { color: THREE.Color; emissive: THREE.Color };
   fogNear: number;
   fogFar: number;
   hemiSky: string;
@@ -510,11 +512,14 @@ export function weatherLook(hour: LakeHour, sky: WeatherSky, moon = 1): WeatherL
   const tint = WEATHER_TINT[sky];
   const night = hour === "night";
   const fog = mute(look.fog, tint.mute, tint.shade);
+  // Scattered light lifts the hills and their shaded hedges together. Low sun needs less, moonlight none.
+  const haze = night ? 0 : hour === "day" ? 0.06 : 0.035;
   const sunOut = tint.sun > 0.8;
   const clouds = new THREE.Color(mute(look.clouds, tint.mute, tint.clouds)).lerp(new THREE.Color(fog), tint.haze);
   return {
     sky: [mute(look.sky[0], tint.mute, tint.shade), mute(look.sky[1], tint.mute, tint.shade), mute(look.sky[2], tint.mute, tint.shade)],
     fog,
+    hillLight: { color: new THREE.Color().setScalar(1 - haze), emissive: new THREE.Color(fog).multiplyScalar(haze) },
     fogNear: (night ? 28 : 40) * tint.near,
     fogFar: (night ? 90 : 110) * tint.far,
     hemiSky: mute(look.hemiSky, tint.mute, 1),
@@ -749,19 +754,43 @@ const FISH: FishProps[] = [
 const GLITTER_QUADS = 16;
 const GLITTER_BANDS = 3;
 
-// Streak of sparkle quads on the water from the eye toward the sun disc, wherever the hour puts it.
-function glitterQuads(from: { x: number; z: number }, discPos: Vec3) {
-  const dir = glitterDirection(discPos, from);
-  return Array.from({ length: GLITTER_QUADS }, (_, i) => {
+const SUN_GLINTS = roadBands(
+  Array.from({ length: GLITTER_QUADS }, (_, i) => {
     const dist = SUN_ROAD_NEAR + (i / (GLITTER_QUADS - 1)) * (SUN_ROAD_FAR - SUN_ROAD_NEAR);
-    const side = (jitter(i + 7) - 0.5) * (1 + dist * 0.16);
     return {
-      x: from.x + dir.x * dist - dir.z * side,
-      z: from.z + dir.z * dist + dir.x * side,
+      dist,
+      side: (jitter(i + 7) - 0.5) * (1 + dist * 0.16),
       scale: 0.3 + jitter(i + 31) * 0.45,
+      tilt: (jitter(i + 57) - 0.5) * 0.32,
       band: i % GLITTER_BANDS,
     };
-  }).filter((quad) => glitterOnWater(quad.x, quad.z));
+  }),
+  GLITTER_BANDS,
+);
+
+export function placeSunGlints(meshes: (THREE.InstancedMesh | null)[], helper: THREE.Object3D, eye: { x: number; z: number }, discPos: Vec3, t: number) {
+  const dir = glitterDirection(discPos, eye);
+  const across = Math.atan2(-dir.z, dir.x) + Math.PI / 2;
+  for (let i = 0; i < SUN_GLINTS.length; i++) {
+    const mesh = meshes[i];
+    if (!mesh) continue;
+    const glints = SUN_GLINTS[i]!;
+    mesh.count = 0;
+    for (let j = 0; j < glints.length; j++) {
+      const { dist, side, scale, tilt } = glints[j]!;
+      const x = eye.x + dir.x * dist - dir.z * side;
+      const z = eye.z + dir.z * dist + dir.x * side;
+      const shore = waterShoreWeight(x, z);
+      const size = scale * THREE.MathUtils.smoothstep(shore, 0.5, 0.9);
+      if (size === 0) continue;
+      helper.position.set(x, waterHeightWithShoreWeight(x, z, t, shore) + 0.07, z);
+      helper.rotation.set(-Math.PI / 2, 0, across + tilt);
+      helper.scale.setScalar(size);
+      helper.updateMatrix();
+      mesh.setMatrixAt(mesh.count++, helper.matrix);
+    }
+    mesh.instanceMatrix.needsUpdate = true;
+  }
 }
 
 const WING_GEOMETRY = new THREE.BufferGeometry();
@@ -822,7 +851,9 @@ function pushDiscIndices(rings: number, segments: number, indices: number[]) {
 }
 
 // Shelf near the bank, basin in the middle. Local +Z is world up after the mesh pitch.
-function makeBedSurface(radiusX: number, radiusZ: number) {
+export function makeBedSurface() {
+  const radiusX = LAKE_RX + 0.35;
+  const radiusZ = LAKE_RZ + 0.35;
   const rings = 18;
   const segments = 72;
   const count = 1 + rings * segments;
@@ -882,10 +913,34 @@ function makeCausticGeometry(bed: THREE.BufferGeometry) {
   return geometry;
 }
 
-// Bright cell walls, the net of light a rippled surface throws on sand. Tiles.
+const CAUSTIC_CELLS = Array.from({ length: 12 }, (_, i) => ({ x: jitter(i + 700), y: jitter(i + 740) }));
+
+export function causticLight(u: number, v: number) {
+  // Whole waves across the tile bend the ridges without a seam at either edge.
+  const a = u * Math.PI * 2;
+  const b = v * Math.PI * 2;
+  const x = u + 0.04 * Math.sin(2 * b + Math.sin(a));
+  const y = v + 0.03 * Math.sin(3 * a + Math.cos(b));
+  let f1 = Infinity;
+  let f2 = Infinity;
+  for (const cell of CAUSTIC_CELLS) {
+    const dx = x - cell.x;
+    const dy = y - cell.y;
+    const d = Math.hypot(dx - Math.round(dx), dy - Math.round(dy));
+    if (d < f1) {
+      f2 = f1;
+      f1 = d;
+    } else if (d < f2) {
+      f2 = d;
+    }
+  }
+  const ridge = 1 - THREE.MathUtils.smoothstep(f2 - f1, 0, 0.035);
+  const light = THREE.MathUtils.smoothstep(Math.sin(a + 2 * b) + Math.cos(3 * a - b), -0.8, 1.5);
+  return 0.58 * ridge * light;
+}
+
 function makeCausticTexture() {
   const size = 128;
-  const cells = Array.from({ length: 12 }, (_, i) => ({ x: jitter(i + 700) * size, y: jitter(i + 740) * size }));
   const canvas = document.createElement("canvas");
   canvas.width = size;
   canvas.height = size;
@@ -893,23 +948,7 @@ function makeCausticTexture() {
   const image = ctx.createImageData(size, size);
   for (let py = 0; py < size; py += 1) {
     for (let px = 0; px < size; px += 1) {
-      let f1 = Infinity;
-      let f2 = Infinity;
-      for (const cell of cells) {
-        let dx = Math.abs(px - cell.x);
-        let dy = Math.abs(py - cell.y);
-        dx = Math.min(dx, size - dx);
-        dy = Math.min(dy, size - dy);
-        const d = Math.hypot(dx, dy);
-        if (d < f1) {
-          f2 = f1;
-          f1 = d;
-        } else if (d < f2) {
-          f2 = d;
-        }
-      }
-      const wall = Math.max(0, 1 - (f2 - f1) / 5);
-      const v = Math.round(255 * wall * wall);
+      const v = Math.round(255 * causticLight(px / size, py / size));
       const at = (py * size + px) * 4;
       image.data[at] = v;
       image.data[at + 1] = v;
@@ -932,15 +971,25 @@ const RIM_STRENGTH = 0.32;
 
 const rimCacheKey = () => "lake-water-rim";
 
-function addWaterRim(shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }, rimColor: THREE.IUniform<THREE.Color>) {
+export function addWaterRim(shader: THREE.ShaderLibShader, rimColor: THREE.IUniform<THREE.Color>, worldToHull: THREE.Matrix4) {
+  shader.uniforms.worldToHull = { value: worldToHull };
+  shader.vertexShader = `uniform mat4 worldToHull;
+varying vec2 hullXZ;
+${shader.vertexShader.replace("#include <project_vertex>", `#include <project_vertex>
+hullXZ = (worldToHull * modelMatrix * vec4(transformed, 1.0)).xz;`)}`;
   shader.uniforms.rimColor = rimColor;
   shader.fragmentShader = shader.fragmentShader
-    .replace("void main() {", "uniform vec3 rimColor;\nvoid main() {")
+    .replace("void main() {", "uniform vec3 rimColor;\nvarying vec2 hullXZ;\nvoid main() {")
     .replace(
       "#include <opaque_fragment>",
       `vec3 lakeUp = normalize((viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz);
 float rim = pow(1.0 - clamp(dot(lakeUp, normalize(vViewPosition)), 0.0, 1.0), 6.0);
 outgoingLight = mix(outgoingLight, rimColor, rim * ${RIM_STRENGTH.toFixed(2)});
+// Scaled hull bottom in metres, narrowing towards the bow without the oars.
+float halfBeam = 0.36 - 0.30 * smoothstep(0.25, 0.74, hullXZ.y);
+vec2 edge = abs(hullXZ) - vec2(halfBeam, 0.74);
+float gap = length(max(edge, 0.0));
+outgoingLight *= 0.42 + 0.58 * smoothstep(0.0, 0.29, gap);
 #include <opaque_fragment>`,
     );
 }
@@ -1267,6 +1316,7 @@ function Cloud({ y, z, scale, speed, offset, color }: (typeof CLOUDS)[number] & 
 const HILL_SHADE = 1.3;
 
 function LakeSurface({
+  worldToHull,
   spot,
   hour,
   sky,
@@ -1274,6 +1324,7 @@ function LakeSurface({
   weather,
   wind,
 }: {
+  worldToHull: THREE.Matrix4;
   spot: SpotId;
   hour: LakeHour;
   sky: WeatherSky;
@@ -1285,7 +1336,7 @@ function LakeSurface({
   const glintA = useRef<THREE.MeshBasicMaterial>(null);
   const glintB = useRef<THREE.MeshBasicMaterial>(null);
   const geometry = useMemo(() => makeWaveSurface(LAKE_RX, LAKE_RZ), []);
-  const bedGeometry = useMemo(() => makeBedSurface(LAKE_RX + 0.35, LAKE_RZ + 0.35), []);
+  const bedGeometry = useMemo(makeBedSurface, []);
   const waterMap = useMemo(() => makeWaterTexture(), []);
   const detailMap = useMemo(() => makeWaterDetailTexture(), []);
   const cloudMap = useMemo(() => makeCloudShadowTexture(), []);
@@ -1300,15 +1351,18 @@ function LakeSurface({
   }, [causticA]);
   const rimColor = useMemo(() => ({ value: new THREE.Color() }), []);
   rimColor.value.set(weather.sky[1]);
-  const withRim = useMemo(() => (shader: { uniforms: Record<string, THREE.IUniform>; fragmentShader: string }) => addWaterRim(shader, rimColor), [rimColor]);
+  const withRim = useMemo(() => (shader: THREE.ShaderLibShader) => addWaterRim(shader, rimColor, worldToHull), [rimColor, worldToHull]);
   const caustics = sunCaustics(weather, LAKE_HOUR_LOOK[hour].sun, season);
   // The bank's mirror image is a repaint and one more layer over the lake: full effects only.
   const mirror = useSettings().particles === "full" ? bankMirrorStrength(hour, sky, wind) : 0;
   const pollen = pollenAmount(season, sky);
   const duckweed = duckweedAmount(season);
   const mirrorHills = useMemo<MirrorHill[]>(
-    () => HILLS.map((hill) => ({ position: hill.position, scale: hill.scale, color: hillColor(hill, hour, season, sky) })),
-    [hour, season, sky],
+    () => HILLS.map((hill) => {
+      const tint = new THREE.Color(hillColor(hill, hour, season, sky)).multiply(weather.hillLight.color).add(weather.hillLight.emissive);
+      return { position: hill.position, scale: hill.scale, color: `#${tint.getHexString()}` };
+    }),
+    [hour, season, sky, weather.hillLight],
   );
   const scroll = surfaceScroll(wind);
   const clouds = cloudScroll(wind);
@@ -1353,6 +1407,7 @@ function LakeSurface({
       <mesh geometry={bedGeometry} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
         <meshToonMaterial color="#ffffff" vertexColors gradientMap={toonRamp()} />
       </mesh>
+      {nestsOut(season) && <SunfishNests bed={bedGeometry} bass={bassBedsOut(season)} />}
       {/* Drawn after the water, so the shallows' light isn't dimmed by the surface over it. */}
       {caustics.opacity > 0.05 &&
         [causticA, causticB].map((map, i) => (
@@ -1436,7 +1491,7 @@ export function placeHills(mesh: THREE.InstancedMesh, hour: LakeHour, season: La
 }
 
 /** The far hills: one shape, so all of them are one draw, each coloured for the hour, the season and the sky. */
-function Hills({ hour, season, sky }: { hour: LakeHour; season: LakeSeason; sky: WeatherSky }) {
+function Hills({ hour, season, sky, light }: { hour: LakeHour; season: LakeSeason; sky: WeatherSky; light: WeatherLook["hillLight"] }) {
   const mesh = useRef<THREE.InstancedMesh>(null);
   useLayoutEffect(() => {
     if (mesh.current) placeHills(mesh.current, hour, season, sky);
@@ -1444,7 +1499,7 @@ function Hills({ hour, season, sky }: { hour: LakeHour; season: LakeSeason; sky:
   return (
     <instancedMesh ref={mesh} args={[undefined, undefined, HILLS.length]} castShadow={false}>
       <icosahedronGeometry args={[1, 2]} />
-      <meshToonMaterial color="#ffffff" gradientMap={toonRamp()} />
+      <meshToonMaterial {...light} gradientMap={toonRamp()} />
     </instancedMesh>
   );
 }
@@ -1582,66 +1637,45 @@ function SwimmingFish({ points, speed, phase, size, color, accent, species }: Fi
   );
 }
 
-function SunGlitter({ discPos }: { discPos: Vec3 }) {
-  const geometry = useMemo(() => new THREE.PlaneGeometry(1, 0.28), []);
+export function SunGlitter({ discPos }: { discPos: Vec3 }) {
+  const still = useReducedMotion();
+  const geometry = useMemo(() => new THREE.PlaneGeometry(0.9, 0.18), []);
+  const fade = useMemo(makeStreakTexture, []);
   const materials = useMemo(
     () =>
-      [0, 1, 2].map(
+      SUN_GLINTS.map(
         () =>
           new THREE.MeshBasicMaterial({
             color: "#fdf3d3",
+            map: fade,
             transparent: true,
             opacity: 0.1,
             depthWrite: false,
             blending: THREE.AdditiveBlending,
           }),
       ),
-    [],
+    [fade],
   );
-  const [dx, , dz] = discPos;
-  // Laid from the eye, so the glitter runs toward the sun from whichever bank you stand on.
-  const road = useRef<{ eye: { x: number; y: number; z: number } | null; bands: ReturnType<typeof glitterQuads>[]; angle: number }>({ eye: null, bands: [], angle: 0 });
-  useEffect(() => {
-    road.current.eye = null;
-  }, [dx, dz]);
   const helper = useMemo(() => new THREE.Object3D(), []);
   const meshes = useRef<Array<THREE.InstancedMesh | null>>([]);
   useEffect(() => {
     return () => {
       geometry.dispose();
+      fade.dispose();
       materials.forEach((material) => material.dispose());
     };
-  }, [geometry, materials]);
+  }, [geometry, fade, materials]);
   useFrame((state) => {
     const t = state.clock.elapsedTime;
-    const eye = state.camera.position;
-    if (mirrorStale(road.current.eye, eye, ROAD_RELAY)) {
-      const from = roadFrom(eye);
-      road.current = {
-        eye: { x: eye.x, y: eye.y, z: eye.z },
-        bands: roadBands(glitterQuads(from, [dx, 0, dz]), GLITTER_BANDS),
-        angle: Math.atan2(-(dz - from.z), dx - from.x),
-      };
-    }
-    helper.rotation.set(-Math.PI / 2, 0, road.current.angle);
+    placeSunGlints(meshes.current, helper, state.camera.position, discPos, t);
     for (let i = 0; i < materials.length; i += 1) {
-      materials[i]!.opacity = 0.04 + (Math.sin(t * (0.9 + i * 0.33) + i * 2.1) * 0.5 + 0.5) * 0.09;
-      const mesh = meshes.current[i];
-      const quads = road.current.bands[i];
-      if (!mesh || !quads) continue;
-      mesh.count = quads.length;
-      quads.forEach((quad, j) => {
-        helper.position.set(quad.x, waterHeight(quad.x, quad.z, t) + 0.07, quad.z);
-        helper.scale.setScalar(quad.scale);
-        helper.updateMatrix();
-        mesh.setMatrixAt(j, helper.matrix);
-      });
-      mesh.instanceMatrix.needsUpdate = true;
+      materials[i]!.opacity = still ? 0.18 : 0.18 + Math.sin(t * (0.9 + i * 0.33) + i * 2.1) * 0.08;
     }
   });
   return materials.map((material, i) => (
     <instancedMesh
       key={i}
+      renderOrder={GLINT_ORDER}
       args={[geometry, material, Math.ceil(GLITTER_QUADS / GLITTER_BANDS)]}
       frustumCulled={false}
       ref={(mesh) => {
@@ -2102,7 +2136,7 @@ function Creek({ hour, weather, wind }: { hour: LakeHour; weather: WeatherLook; 
 }
 
 /** The angler's own rowboat. Moored by the pier until level 7 unties it; follows the row out and back, rocking on the chop. */
-function PlayerBoat({ fill }: { fill: FillKind | null }) {
+function PlayerBoat({ fill, worldToHull }: { fill: FillKind | null; worldToHull: THREE.Matrix4 }) {
   const still = useReducedMotion();
   const ref = useRef<THREE.Group>(null);
   const ropes = useRef<THREE.InstancedMesh>(null);
@@ -2121,6 +2155,7 @@ function PlayerBoat({ fill }: { fill: FillKind | null }) {
     hull.rotation.z = still ? 0 : THREE.MathUtils.clamp((y - waterHeight(at.x + sample, at.z, t)) * 1.15, -0.2, 0.2);
     // Tied up, its lines run to the pier's posts, sagging and drawing tighter as it rides the chop.
     hull.updateMatrixWorld();
+    worldToHull.copy(hull.matrixWorld).invert();
     poseMooringRopes(ropes.current, hull, boat.mode === "moored");
   });
   return (
@@ -2314,6 +2349,7 @@ export const LakeWorld = memo(function LakeWorld({
   const ice = useMemo(() => (shoreIce(season) ? makeEdgeRingGeometry(0.4, -SNOW_BAND) : null), [season]);
   useEffect(() => () => ice?.dispose(), [ice]);
   const ground = (color: string) => seasonGroundColor(color, season);
+  const worldToHull = useMemo(() => new THREE.Matrix4(), []);
   const groundGeo = useMemo(() => makeGroundGeometry(), []);
   useEffect(() => {
     return () => {
@@ -2361,14 +2397,14 @@ export const LakeWorld = memo(function LakeWorld({
         <circleGeometry args={[4.2, 48]} />
         <meshBasicMaterial color="#1c3d4c" transparent opacity={spot === "dropoff" ? 0.62 : 0.38} />
       </mesh>
-      <LakeSurface spot={spot} hour={hour} sky={sky} season={season} weather={weather} wind={wind} />
+      <LakeSurface worldToHull={worldToHull} spot={spot} hour={hour} sky={sky} season={season} weather={weather} wind={wind} />
 
-      <Hills hour={hour} season={season} sky={sky} />
+      <Hills hour={hour} season={season} sky={sky} light={weather.hillLight} />
       {balesOut(season) && <HayBales season={season} hour={hour} />}
       {rapeseedOut(season) && <Rapeseed hour={hour} />}
       <Farmstead season={season} hour={hour} wind={wind} />
       <Orchard season={season} hour={hour} />
-      <HillHedges season={season} hour={hour} />
+      <HillHedges season={season} hour={hour} light={weather.hillLight} />
       <BarnStorks season={season} />
       <Windmill season={season} wind={wind} />
       {trainOut(sky) && <Railway hour={hour} wind={wind} />}
@@ -2417,13 +2453,12 @@ export const LakeWorld = memo(function LakeWorld({
       <ShorePath />
       <BankWalks />
       <Creek hour={hour} weather={weather} wind={wind} />
-      <PlayerBoat fill={fillKind(season, sky)} />
+      <PlayerBoat worldToHull={worldToHull} fill={fillKind(season, sky)} />
       <AnchorBuoy />
       <Reeds count={14} origin={[-13.2, 0.03, 1.8]} wind={wind} />
       <Reeds count={6} origin={[11.4, 0.03, -9.7]} wind={wind} />
       {lilyPads(season) && <LilyBed lilies={LILIES} season={season} open={lilyOpen(hour, sky)} />}
       {frogsOnPads(hour, season) && FROG_PADS.map((_, i) => <PadFrog key={i} index={i} />)}
-      {nestsOut(season) && <SunfishNests bass={bassBedsOut(season)} />}
       {floesOut(season) && <IceFloes wind={wind} />}
       {crayfishOut(season) && <Crayfish />}
       <Waterweed season={season} />

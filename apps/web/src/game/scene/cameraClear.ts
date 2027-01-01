@@ -13,6 +13,9 @@ export type TreeShape = { x: number; z: number; radius: number; top: number };
 export const CLEAR_MARGIN = 0.45;
 /** Never pull in closer than this to the angler. */
 export const CLEAR_MIN = 1.6;
+const TREE_FADE = 0.4;
+const APPROACH_SPEED = 8.9;
+const RETURN_SPEED = 6;
 
 /** Footprint and height of the shore tree models per unit of scale (measured from the GLBs). */
 const TREE_RADIUS = 0.34;
@@ -60,29 +63,61 @@ function hitTree(o: Vec3Like, d: Vec3Like, tree: TreeShape): number {
   return tTop <= leave ? tTop : Infinity;
 }
 
-/**
- * How far from `from` the camera may sit toward `to` without anything in
- * between: the full distance when the line is clear, otherwise short of the
- * first hit by CLEAR_MARGIN, never under CLEAR_MIN.
- */
-export function clearDistance(from: Vec3Like, to: Vec3Like, hills: readonly HillShape[], trees: readonly TreeShape[]): number {
+/** Blend in a shorter sightline near the silhouette, before the first grazing hit. */
+function treeApproach(o: Vec3Like, d: Vec3Like, tree: TreeShape, length: number, lateral: number, speed: number): number {
+  const x = tree.x - o.x, z = tree.z - o.z;
+  const flat = Math.hypot(d.x, d.z);
+  if (flat < 1e-6 || x * x + z * z <= tree.radius * tree.radius) return length;
+  const along = (x * d.x + z * d.z) / flat;
+  if (along <= 0) return length;
+  const side = (x * d.z - z * d.x) / flat;
+  // Allow for sideways travel during the pull, only towards this side of the sightline.
+  const closing = lateral * Math.sign(side);
+  const width = Math.max(TREE_FADE, (length - 5) / 6, (length - CLEAR_MIN) * closing / APPROACH_SPEED);
+  if (Math.abs(side) >= tree.radius + width) return length;
+  const chord = Math.sqrt(Math.max(0, tree.radius * tree.radius - side * side));
+  const near = (along - Math.max(chord, Math.min(tree.radius, CLEAR_MARGIN))) / flat;
+  if ((near - length) * flat >= CLEAR_MARGIN + TREE_FADE) return length;
+  // A steep view can reach the crown before the camera has time to move down to its height.
+  const above = Math.max(0, o.y + d.y * near - tree.top);
+  const top = d.y > 0 ? (tree.top - o.y) / d.y : Infinity;
+  const limit = Math.max(CLEAR_MIN, Math.min(near, top) - CLEAR_MARGIN);
+  const rise = d.y * (length + CLEAR_MARGIN) + o.y - tree.top;
+  const height = Math.max(TREE_FADE, (length - near) * 0.075, rise * Math.min(1, 2 * speed / APPROACH_SPEED) / flat);
+  const weight = Math.min(1, along / TREE_FADE, 1 - (above / height) ** 2, 1 - (Math.abs(side) - tree.radius) / width);
+  return limit + (1 - Math.max(0, weight)) * (length - limit);
+}
+
+/** Leave room for the first solid hit even when the approach has barely started. */
+export function clearDistance(
+  from: Vec3Like, to: Vec3Like, hills: readonly HillShape[], trees: readonly TreeShape[],
+  currentPull = 0, delta = Infinity, previous: Vec3Like = from,
+): number {
   const dx = to.x - from.x, dy = to.y - from.y, dz = to.z - from.z;
   const length = Math.hypot(dx, dy, dz);
   if (length < 1e-6) return length;
   const dir = { x: dx / length, y: dy / length, z: dz / length };
+  const vx = delta > 0 ? (from.x - previous.x) / delta : 0;
+  const vz = delta > 0 ? (from.z - previous.z) / delta : 0;
+  const speed = Math.hypot(vx, vz);
+  const lateral = (vx * dir.z - vz * dir.x) / Math.max(1e-6, Math.hypot(dir.x, dir.z));
   let hit = Infinity;
+  let approach = length;
   for (const hill of hills) hit = Math.min(hit, hitHill(from, dir, hill));
   for (const tree of trees) {
     // Cheap reject: a tree farther off than the camera cannot be in the way.
     if (Math.hypot(tree.x - from.x, tree.z - from.z) - tree.radius > length + CLEAR_MARGIN) continue;
     hit = Math.min(hit, hitTree(from, dir, tree));
+    approach = Math.min(approach, treeApproach(from, dir, tree, length, lateral, speed));
   }
-  if (hit - CLEAR_MARGIN >= length) return length;
-  return Math.min(length, Math.max(CLEAR_MIN, hit - CLEAR_MARGIN));
+  const gradual = Math.max(approach, length - currentPull - APPROACH_SPEED * delta);
+  return Math.min(gradual, Math.max(CLEAR_MIN, hit - CLEAR_MARGIN));
 }
 
 /** Pulls in at once so nothing ever cuts the view, and lets back out gently. */
-export function easePull(current: number, target: number, delta: number): number {
-  if (target >= current) return target;
-  return target + (current - target) * Math.exp(-2.5 * delta);
+export function easePull(current: number, target: number, delta: number, free: number): number {
+  const eased = target >= current
+    ? target
+    : Math.max(current - RETURN_SPEED * delta, target + (current - target) * Math.exp(-2.5 * delta));
+  return Math.min(eased, Math.max(0, free - CLEAR_MIN));
 }

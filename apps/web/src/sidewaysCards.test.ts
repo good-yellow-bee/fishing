@@ -4,6 +4,52 @@ import { describe, expect, it } from "vitest";
 const css = readFileSync(`${import.meta.dirname}/index.css`, "utf8");
 const sideways = css.slice(css.indexOf("@media (max-height: 500px) {"));
 
+function narrowCard(orientation?: "portrait" | "landscape") {
+  const condition = orientation ? ` and (orientation: ${orientation})` : "";
+  return css.split(`@media (max-width: 520px)${condition} {`).slice(1).map((part) => part.split("\n}")[0]).join("\n");
+}
+
+describe("the catch card on an upright phone", () => {
+  it("leaves the portrait above a scrolling result, with the catch and actions first", () => {
+    const upright = narrowCard("portrait");
+    expect(narrowCard()).toMatch(/\.landed-card \{[^}]*overflow-y: auto;/);
+    expect(upright).toMatch(/\.landed-card \{[^}]*display: flex;/);
+    expect(upright).toMatch(/\.landed-card:not\(\[data-release-retry\], :has\(\.warn\)\) \{[^}]*max-height: max\(16%, var\(--catch-height, 132px\)\);/);
+    expect(upright).toMatch(/\.landed-card h2,[^}]*\.landed-card \.catch-score \{[^}]*order: -2;/);
+    expect(upright).toMatch(/\.landed-card \.catch-actions \{[^}]*order: -1;/);
+    expect(upright).toMatch(/\.landed-card \.catch-actions \.quiet \{[^}]*order: 1;/);
+  });
+
+  it("scrolls to the focus ring without resizing the card when a mouse takes over", () => {
+    const upright = narrowCard("portrait");
+    expect(upright).not.toContain(":focus-visible");
+    expect(upright).toMatch(/\.landed-card \{[^}]*scroll-padding-block: 5px;/);
+  });
+
+  it("keeps the first two actions in tab order after release, including links", () => {
+    const upright = narrowCard("portrait");
+    expect(upright).not.toContain("button:nth-of-type");
+    expect(upright).toMatch(/\.catch-actions :nth-child\(-n \+ 2 of \.panel-btn\) \{[^}]*order: -1;/);
+  });
+
+  it("leaves the old Release target free of actions, even when the confirmation wraps", () => {
+    const upright = narrowCard("portrait");
+    expect(upright).toMatch(/\.catch-actions \.released \{[^}]*grid-column: 1;/);
+    expect(upright).toMatch(/\.released ~ \.panel-btn \{[^}]*grid-column: 2;/);
+    expect(upright).toMatch(/\.released \+ \.panel-btn \{[^}]*min-height: 56px;/);
+    expect(upright).not.toContain("height: 288px");
+    expect(upright).toMatch(/\.landed-card\[data-release-retry\] \{[^}]*height: 100%;[^}]*align-content: flex-start;/);
+  });
+
+  it("allows extra lines for a long name and a release bonus", () => {
+    const upright = narrowCard("portrait");
+    expect(upright).toMatch(/\.landed-card\[data-release-bonus\] \{[^}]*--catch-height: 168px;/);
+    const small = css.split("@media (max-width: 359px) and (orientation: portrait) {")[1]?.split("\n}")[0] ?? "";
+    expect(small).toMatch(/html\[data-text-size="larger"\] \.landed-card \{[^}]*--catch-height: 168px;/);
+    expect(small).toMatch(/\.landed-card\[data-release-bonus\] \{[^}]*--catch-height: 228px;/);
+  });
+});
+
 describe("the catch card on a phone held sideways", () => {
   it("stops under the header and scrolls, so the fish's name never runs off the top", () => {
     const block = /\n  \.landed-card \{([^}]*)\}/.exec(sideways)?.[1];
@@ -32,9 +78,8 @@ describe("the walking stick on a phone held sideways", () => {
 });
 
 describe("the catch card's pinned buttons", () => {
-  it("sit on solid paper upright and sideways, so the scrolled-under text never shows through", () => {
-    const upright = css.slice(css.indexOf("@media (max-width: 520px)"));
-    for (const block of [upright, sideways]) {
+  it("sit on solid paper in landscape, so the scrolled-under text never shows through", () => {
+    for (const block of [narrowCard("landscape"), sideways]) {
       expect(/\n  \.landed-card \.catch-actions \{([^}]*position: sticky;[^}]*)\}/.exec(block)?.[1]).toContain("background: rgb(239, 224, 194);");
     }
   });

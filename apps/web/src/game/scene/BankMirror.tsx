@@ -2,7 +2,7 @@ import { useEffect, useMemo, useRef } from "react";
 import { useFrame } from "@react-three/fiber";
 import * as THREE from "three";
 import type { LakeHour, LakeSeason } from "@stillwater/shared";
-import { MIRROR_PX, MIRROR_PY, MIRROR_SPAN_X, hillMirror, mirrorCanvasPoint, mirrorStale, treeMirror, type MirrorBlob } from "./mirrorImage";
+import { MIRROR_PX, MIRROR_PY, MIRROR_SPAN_X, forEachMirrorRipple, hillMirror, mirrorCanvasPoint, mirrorStale, treeMirror, type MirrorBlob } from "./mirrorImage";
 import { seasonPlantColor } from "./seasonLook";
 
 type Vec3 = [number, number, number];
@@ -16,8 +16,27 @@ const TRUNK = "#5a4632";
 const HOUR_SHADE: Record<LakeHour, number> = { dawn: 0.75, day: 0.8, dusk: 0.65, night: 0.3 };
 /** Meters from the eye over which the mirror fades in. */
 const MIRROR_FADE = 17;
-/** Every few pixel rows the chop breaks the image into bands. */
-const RIPPLE_GAP = 3;
+
+function mirrorCanvas() {
+  const canvas = document.createElement("canvas");
+  canvas.width = MIRROR_PX;
+  canvas.height = MIRROR_PY;
+  return canvas;
+}
+
+/** Rasterize once so a camera move only needs a single blit to break up the reflection. */
+function rippleMask() {
+  const mask = mirrorCanvas();
+  const ctx = mask.getContext("2d");
+  if (!ctx) return null;
+  ctx.globalAlpha = 0.12;
+  forEachMirrorRipple((x, y, rx, ry) => {
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+    ctx.fill();
+  });
+  return mask;
+}
 
 function blob(ctx: CanvasRenderingContext2D, shape: MirrorBlob, color: string) {
   const at = mirrorCanvasPoint(shape.x, shape.z);
@@ -34,7 +53,7 @@ function blob(ctx: CanvasRenderingContext2D, shape: MirrorBlob, color: string) {
 }
 
 /** Paints the bank's mirror image as the eye sees it: hills first, then trunks and crowns, then the chop's breaks. */
-function paintMirror(ctx: CanvasRenderingContext2D, eye: THREE.Vector3, trees: readonly MirrorTree[], hills: readonly MirrorHill[], season: LakeSeason) {
+function paintMirror(ctx: CanvasRenderingContext2D, ripples: HTMLCanvasElement | null, eye: THREE.Vector3, trees: readonly MirrorTree[], hills: readonly MirrorHill[], season: LakeSeason) {
   ctx.clearRect(0, 0, MIRROR_PX, MIRROR_PY);
   ctx.filter = "blur(1.5px)";
   for (const hill of hills) {
@@ -66,12 +85,7 @@ function paintMirror(ctx: CanvasRenderingContext2D, eye: THREE.Vector3, trees: r
   ctx.globalCompositeOperation = "destination-out";
   ctx.fillStyle = fade;
   ctx.fillRect(0, 0, MIRROR_PX, MIRROR_PY);
-  // Thin breaks across the image where wavelets catch the sky instead of the bank.
-  ctx.fillStyle = "rgba(0,0,0,0.5)";
-  for (let y = 0; y < MIRROR_PY; y += RIPPLE_GAP) {
-    const wobble = Math.sin(y * 12.9898) * 0.5 + 0.5;
-    ctx.fillRect(0, y + wobble, MIRROR_PX, 1);
-  }
+  if (ripples) ctx.drawImage(ripples, 0, 0);
   ctx.globalCompositeOperation = "source-over";
 }
 
@@ -94,12 +108,8 @@ export function BankMirror({
   hour: LakeHour;
   strength: number;
 }) {
-  const canvas = useMemo(() => {
-    const el = document.createElement("canvas");
-    el.width = MIRROR_PX;
-    el.height = MIRROR_PY;
-    return el;
-  }, []);
+  const canvas = useMemo(mirrorCanvas, []);
+  const ripples = useMemo(rippleMask, []);
   const texture = useMemo(() => {
     const map = new THREE.CanvasTexture(canvas);
     map.colorSpace = THREE.SRGBColorSpace;
@@ -116,7 +126,7 @@ export function BankMirror({
     if (!mirrorStale(painted.current, camera.position)) return;
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
-    paintMirror(ctx, camera.position, trees, hills, season);
+    paintMirror(ctx, ripples, camera.position, trees, hills, season);
     painted.current = { x: camera.position.x, y: camera.position.y, z: camera.position.z };
     texture.needsUpdate = true;
   });

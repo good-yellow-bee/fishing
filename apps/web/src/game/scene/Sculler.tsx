@@ -4,7 +4,7 @@ import * as THREE from "three";
 import { BoatWake } from "./BoatWake";
 import { mergePainted } from "./mergeParts";
 import { useReducedMotion } from "./reducedMotion";
-import { bladeUp, oarSweep, scullAt, slideAt } from "./scullRow";
+import { type ScullPose, bladeUp, oarSweep, scullAt, slideAt } from "./scullRow";
 import { toonRamp } from "./toon";
 import { waterHeight } from "./water";
 import { useSkinnedFigure } from "./skinFigure";
@@ -20,6 +20,9 @@ const SKIN = "#e2b48c";
 /** The shell's length and the riggers' reach out to the oarlocks, either side. */
 const SHELL = 5.6;
 const SPAN = 0.8;
+const HALF_BODY = SHELL / 2 - 0.8;
+/** Start the foam under the taper, where the shell still has width. */
+export const WAKE_STERN = SHELL / 2 - 0.18;
 /** The oars: the handle inboard of the oarlock, the shaft outboard of it to the blade's tip, and the oarlock's height above the water. */
 const INBOARD = 0.85;
 const OUTBOARD = 2;
@@ -32,7 +35,7 @@ const LEAN = 0.85;
 
 /** The shell: long and needle-thin, pointed at both ends, with a red deck fore and aft and the riggers out to the oarlocks. */
 export function shellShape() {
-  const body = SHELL - 1.6;
+  const body = HALF_BODY * 2;
   return mergePainted([
     { geometry: new THREE.CylinderGeometry(0.17, 0.17, body, 10), position: [0, 0, 0], rotation: [Math.PI / 2, 0, 0], scale: [1, 1, 0.45], color: HULL },
     { geometry: new THREE.ConeGeometry(0.17, 0.8, 10), position: [0, 0, body / 2 + 0.4], rotation: [Math.PI / 2, 0, 0], scale: [1, 1, 0.45], color: HULL },
@@ -65,6 +68,18 @@ export function oarShape() {
   ]);
 }
 
+export function placeShell(shell: THREE.Group, pose: ScullPose, time: number) {
+  const dx = Math.sin(pose.yaw);
+  const dz = Math.cos(pose.yaw);
+  const stern = waterHeight(pose.x - dx * WAKE_STERN, pose.z - dz * WAKE_STERN, time);
+  // Support the forward hull where it still has full depth, keeping the seat above crests.
+  const forward = waterHeight(pose.x + dx * HALF_BODY, pose.z + dz * HALF_BODY, time);
+  const slope = (forward - stern) / (HALF_BODY + WAKE_STERN);
+  const level = Math.max(stern + slope * WAKE_STERN, waterHeight(pose.x, pose.z, time) - 0.04);
+  shell.position.set(pose.x, level + 0.06, pose.z);
+  shell.rotation.set(Math.asin((stern - level) / WAKE_STERN), pose.yaw, 0, "YXZ");
+}
+
 /** A sculler out on the calm water at dawn, rowing a racing shell up and down the far half of the lake. */
 export function Sculler() {
   const still = useReducedMotion();
@@ -84,10 +99,7 @@ export function Sculler() {
   useFrame(({ clock }) => {
     const time = clock.elapsedTime;
     const pose = scullAt(time, still);
-    if (shell.current) {
-      shell.current.position.set(pose.x, waterHeight(pose.x, pose.z, still ? 0 : time) + 0.06, pose.z);
-      shell.current.rotation.y = pose.yaw;
-    }
+    if (shell.current) placeShell(shell.current, pose, still ? 0 : time);
     // Spinning round, the strokes are short: half the sweep.
     const reach = pose.going ? 1 : 0.5;
     const slide = slideAt(pose.stroke) * reach;
@@ -127,7 +139,7 @@ export function Sculler() {
           </group>
         ))}
       </group>
-      <BoatWake at={course} stern={SHELL / 2} still={still} size={0.8} />
+      <BoatWake at={course} stern={WAKE_STERN} still={still} size={0.8} />
     </group>
   );
 }

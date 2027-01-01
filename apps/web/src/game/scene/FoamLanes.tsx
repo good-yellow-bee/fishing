@@ -3,7 +3,7 @@ import * as THREE from "three";
 import type { LakeHour } from "@stillwater/shared";
 import { filmTexture } from "./filmCanvas";
 import { MIRROR_PX, MIRROR_SPAN_X, mirrorCanvasPoint } from "./mirrorImage";
-import { foamLanes } from "./foamLanesPlan";
+import { foamLanes, foamPointAlpha } from "./foamLanesPlan";
 
 /** Painted finer than the mirror, so the thin lines stay crisp. */
 const FILM_SCALE = 2;
@@ -16,14 +16,21 @@ function paintLanes(ctx: CanvasRenderingContext2D, wind: { x: number; z: number 
   ctx.lineCap = "round";
   ctx.lineJoin = "round";
   for (const dash of foamLanes(wind)) {
-    ctx.strokeStyle = `rgba(255,255,255,${dash.alpha})`;
+    const points = dash.points.map((p, i) => {
+      const { px, py } = mirrorCanvasPoint(p.x, p.z);
+      return { x: px * FILM_SCALE, y: py * FILM_SCALE, alpha: foamPointAlpha(dash, i) };
+    });
+    const first = points[0]!;
+    const last = points[points.length - 1]!;
+    const along = ctx.createLinearGradient(first.x, first.y, last.x, last.y);
     ctx.lineWidth = Math.max(1, dash.width * meter);
     ctx.beginPath();
-    dash.points.forEach((p, i) => {
-      const at = mirrorCanvasPoint(p.x, p.z);
-      if (i === 0) ctx.moveTo(at.px * FILM_SCALE, at.py * FILM_SCALE);
-      else ctx.lineTo(at.px * FILM_SCALE, at.py * FILM_SCALE);
+    points.forEach(({ x, y, alpha }, i) => {
+      along.addColorStop(i / (points.length - 1), `rgba(255,255,255,${alpha})`);
+      if (i === 0) ctx.moveTo(x, y);
+      else ctx.lineTo(x, y);
     });
+    ctx.strokeStyle = along;
     ctx.stroke();
     // Bubbles clot along the line, so it reads as froth rather than paint.
     dash.points.forEach((p, i) => {
@@ -31,7 +38,7 @@ function paintLanes(ctx: CanvasRenderingContext2D, wind: { x: number; z: number 
         const n = Math.sin((i * 3 + k) * 12.9898 + p.x * 78.233 + p.z * 37.719) * 43758.5453;
         const jitter = n - Math.floor(n);
         const at = mirrorCanvasPoint(p.x + (jitter - 0.5) * 0.5, p.z + (((jitter * 7) % 1) - 0.5) * dash.width * 3);
-        ctx.fillStyle = `rgba(255,255,255,${dash.alpha * (0.4 + jitter * 0.6)})`;
+        ctx.fillStyle = `rgba(255,255,255,${points[i]!.alpha * (0.4 + jitter * 0.6)})`;
         ctx.beginPath();
         ctx.arc(at.px * FILM_SCALE, at.py * FILM_SCALE, 0.8 + jitter * 1.8, 0, Math.PI * 2);
         ctx.fill();

@@ -1,3 +1,9 @@
+import { DOCK_PLANKS } from "@stillwater/shared";
+import { LIFT_START_AGE } from "./catchLift";
+import { smoothstep } from "./visitClock";
+
+type Point = { x: number; y: number; z: number };
+
 /** Seconds to swing a landed fish from the water into the hand. */
 export const LAND_SWING_SEC = 0.92;
 
@@ -23,6 +29,9 @@ const REST_PITCH = 0.55;
 
 export const landView = {
   active: false,
+  upright: false,
+  hiddenAtDock: false,
+  seenInFight: false,
   age: -1,
   swing: 0,
   haulYaw: 0,
@@ -39,6 +48,37 @@ function clamp01(value: number) {
   return Math.min(1, Math.max(0, value));
 }
 
+/** Clear the dock offset before hit-stop freezes the line and the spray reads it. */
+export function beginLandingFight(offset: { localX: number; localY: number; localZ: number }, onDock: boolean) {
+  landView.hiddenAtDock = onDock;
+  landView.seenInFight = false;
+  if (!onDock) return;
+  offset.localX = 0;
+  offset.localY = 0;
+  offset.localZ = 0;
+}
+
+export function landingPoints(from: Point, anglerZ: number) {
+  if (!landView.hiddenAtDock) return { start: from, release: from };
+  // Surface parallel to the planks on the side opposite the boat.
+  const start = { x: DOCK_PLANKS.minX - 1.5, y: -1, z: Math.min(DOCK_PLANKS.maxZ, anglerZ + 1.5) };
+  // With no visible pose in this fight, aim the release past the free corner.
+  const release = landView.seenInFight ? from : { x: DOCK_PLANKS.minX, y: 0, z: DOCK_PLANKS.minZ - 1 };
+  return { start, release };
+}
+
+/** Lift the line off the float before sweeping it across the posts to the fish. */
+export function placeDockLineEnd(out: Point, bobber: Point, fish: Point, age: number, lip: number) {
+  const elapsed = Math.max(0, age - LIFT_START_AGE);
+  const rise = bobber.y < lip ? 0.06 : 0;
+  const p = clamp01((elapsed - rise) / 0.18);
+  out.x = bobber.x + (fish.x - bobber.x) * p;
+  out.z = bobber.z + (fish.z - bobber.z) * p;
+  out.y = elapsed < rise
+    ? bobber.y + (lip - bobber.y) * (elapsed / rise)
+    : lip + (fish.y - lip) * clamp01(3 * p - 2);
+}
+
 /** 0 in the water, 1 in the hand. Heavy at the surface, then it comes in. */
 export function landSwing(age: number) {
   const u = clamp01(age / LAND_SWING_SEC);
@@ -48,9 +88,9 @@ export function landSwing(age: number) {
 }
 
 /** Meters above the chord. Zero at the water and in the hand, high enough to clear the dock lip. */
-export function landLift(swing: number) {
+export function landLift(swing: number, overDock = false) {
   const p = clamp01(swing);
-  return Math.sin(Math.PI * p ** 0.8) * 1.15;
+  return Math.sin(Math.PI * p ** 0.8) * (overDock ? 1.8 : 1.15);
 }
 
 /** Extra meters up once the hand has the fish. Zero during the swing. */
@@ -62,16 +102,18 @@ export function landPresent(age: number) {
   return raised * 0.2 - settle;
 }
 
-/**
- * Nose climbs as the fish leaves the water, then levels across the hands.
- * Stays within a partial turn — the old landing spun the body two and a half times.
- */
-export function landFishPitch(swing: number) {
+/** Long tails would reach below the angler's feet in a vertical hold. */
+export function uprightHold(phone: boolean, scaledLength: number) {
+  return phone && scaledLength <= 1.05;
+}
+
+/** Negative pitch lifts the nose. */
+export function landFishPitch(swing: number, upright = false, overDock = false) {
   const p = clamp01(swing);
-  // Negative pitch is nose-up. The fish climbs out, then rests a little nose-up in the hand.
   const leave = -0.22;
+  if (upright) return leave + (-1.7 - leave) * p;
   const held = -0.3;
-  const climb = Math.sin(p * Math.PI) * -0.7;
+  const climb = overDock ? 0 : Math.sin(p * Math.PI) * -0.7;
   return leave + (held - leave) * p + climb;
 }
 
@@ -90,10 +132,12 @@ export function landFishYaw(swing: number, haulYaw: number, presentYaw: number) 
 }
 
 /** Bank on the way in. In the hand, the tail flop rocks the body. */
-export function landFishRoll(swing: number, age: number, time: number) {
+export function landFishRoll(swing: number, age: number, time: number, upright = false) {
   const p = clamp01(swing);
-  if (p < 0.999) return Math.sin(Math.PI * p) * 0.5 * (1 - p * 0.35);
-  return Math.sin(time * 14) * 0.2 * Math.min(1, landFlop(age));
+  const rock = p < 0.999
+    ? Math.sin(Math.PI * p) * 0.5 * (1 - p * 0.35)
+    : Math.sin(time * 14) * 0.2 * Math.min(1, landFlop(age));
+  return upright ? rock - 1.1 * p : rock;
 }
 
 /** Hard thrash in the air, then a couple of beats that die in the hand. */
@@ -151,17 +195,29 @@ export function landHoldPoint(
   out.z = anglerZ + fz * lz + rz * lx;
 }
 
-/** Swing position. At swing 1 this is the hold, with no leftover arc. */
+/** Draw the upright catch closer and higher without moving the camera target. */
 export function placeLandedFish(
-  out: { x: number; y: number; z: number },
-  from: { x: number; y: number; z: number },
-  hold: { x: number; y: number; z: number },
+  out: Point,
+  from: Point,
+  hold: Point,
   swing: number,
+  uprightYaw?: number,
+  dockAge?: number,
 ) {
-  const p = clamp01(swing);
+  // Use the entire lift to cross the dock, with enough height for the tail to clear the posts.
+  const p = dockAge === undefined
+    ? clamp01(swing)
+    : smoothstep((dockAge - LIFT_START_AGE) / (LAND_SWING_SEC - LIFT_START_AGE));
   out.x = from.x + (hold.x - from.x) * p;
-  out.y = from.y + (hold.y - from.y) * p + landLift(p);
+  out.y = from.y + (hold.y - from.y) * p + landLift(p, dockAge !== undefined);
   out.z = from.z + (hold.z - from.z) * p;
+  if (uprightYaw !== undefined) {
+    const sinYaw = Math.sin(uprightYaw);
+    const cosYaw = Math.cos(uprightYaw);
+    out.x -= p * (0.43 * sinYaw + 0.34 * cosYaw);
+    out.z -= p * (0.43 * cosYaw - 0.34 * sinYaw);
+    out.y += p * 0.28;
+  }
 }
 
 /** Vertical shiver once the fish is in the hand. */

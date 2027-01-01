@@ -110,7 +110,7 @@ import { useEffectsSteppedDown } from "../game/frameWatch";
 import { useEffectsNotice } from "../game/effectsNotice";
 import { saveLogbook } from "../field/storage";
 import { fx } from "../game/fx";
-import { bigFeedersOver, prowlerOver, canBaitShiner, canChopWorm, CHOPPED_WORMS, GROUNDBAIT_CASTS, OVERFED_CASTS, TOPUP_CASTS_LEFT, hookWindowMs, isMercy, lampLit, longShadowWaitMul, solidStrikeMs } from "../game/logic";
+import { bigFeedersOver, prowlerOver, canBaitShiner, canChopWorm, CHOPPED_WORMS, GROUNDBAIT_CASTS, OVERFED_CASTS, TOPUP_CASTS_LEFT, isMercy, lampLit, longShadowWaitMul } from "../game/logic";
 import { baitThievesOver } from "../game/nibblePlan";
 import { useBadgeToast } from "../game/useBadgeToast";
 import { lostNewsKey, useNewsToast, useTagNewsToast } from "../game/useTagNewsToast";
@@ -135,14 +135,14 @@ import { trapIsCold, trapState } from "../game/minnowTrap";
 import { foeAbout, isOldFoe, loadOldFoe, saveOldFoe } from "../game/oldFoe";
 import { BUCKET_SIZE } from "../game/baitBucket";
 import { WORM_TIN_WET } from "../game/wormTin";
-import { carriesBait, isLiveBait, isTopwater, touchScreen, useFishingGame, type Outcome } from "../game/useFishingGame";
+import { carriesBait, castHint, isLiveBait, isTopwater, touchScreen, useFishingGame, type Outcome } from "../game/useFishingGame";
 import { useCatchSync } from "../game/useCatchSync";
 import { settings as savedSettings, updateSettings, useSettings } from "../game/settings";
 import { rarityLabel } from "../game/logic";
 import { locale, t, tn, useT } from "../i18n";
 import { nextDrag } from "../game/drag";
 import { nextLine, type LineWeight } from "../game/lineWeight";
-import { boatSwingShare, canTurnRuns, fightWind } from "../game/fight";
+import { boatSwingShare, canTurnRuns } from "../game/fight";
 import { fightNotesText } from "../game/fightNotes";
 import { savePng, saveShareCard, shareCardFileName } from "../game/shareCard";
 import { lakePictureFileName, requestLakeShot } from "../game/scene/lakeShot";
@@ -157,6 +157,8 @@ const HOUR_CHECK_MS = 30_000;
 /** The veil darkens, the hour or the sky swaps under it, then it lifts. */
 const HOUR_SWAP_MS = 1_100;
 const HOUR_VEIL_MS = 3_200;
+
+type CatchRelease = { id: string; retry: boolean } & ({ status: "pending" | "failed" } | { status: "released"; bonus: number });
 
 /** A change the lake waits to show until the bank is calm: a new lake hour, or the day's sky turning. */
 type Turn = { kind: "hour"; hour: LakeHour } | { kind: "sky"; from: Sky; sky: Sky };
@@ -792,12 +794,11 @@ export function DockPage() {
   }, [catchShot, game.outcome, pinPhoto]);
 
   const [shareError, setShareError] = useState(false);
-  // The landed fish let go from the card, by its catch ID; a new landing starts kept.
-  const [releasedId, setReleasedId] = useState<string | null>(null);
-  const [releasing, setReleasing] = useState(false);
-  const [releaseError, setReleaseError] = useState(false);
-  const [paidReleaseBonus, setPaidReleaseBonus] = useState(0);
-  const landedReleased = game.outcome?.kind === "landed" && releasedId === game.outcome.id;
+  const [release, setRelease] = useState<CatchRelease | null>(null);
+  const currentRelease = game.outcome?.kind === "landed" && release?.id === game.outcome.id ? release : null;
+  const releasing = currentRelease?.status === "pending";
+  const landedReleased = currentRelease?.status === "released";
+  const paidReleaseBonus = landedReleased ? currentRelease.bonus : 0;
   // Only the first angler paid for a giant sends it back out by letting it go.
   const firstGiant = (outcome: Outcome) => outcome.kind === "landed" && !!outcome.giant && (outcome.giantBonus ?? GIANT_BONUS) === GIANT_BONUS && paid("giant", true);
   // What letting the landed fish go would pay, and whether it goes back to its nest.
@@ -817,14 +818,13 @@ export function DockPage() {
   const releaseFish = async () => {
     const outcome = game.outcome;
     if (outcome?.kind !== "landed" || releasing) return;
-    setReleasing(true);
-    setReleaseError(false);
+    setRelease({ id: outcome.id, status: "pending", retry: currentRelease?.status === "failed" });
     try {
       // A catch still in the queue goes up first, so the server has it to let go.
       await catchSync.sync();
       const { bonus } = await releaseCatch(outcome.id);
-      setPaidReleaseBonus(bonus);
-      setReleasedId(outcome.id);
+      // A late reply still updates the book, but must not replace another catch's result.
+      setRelease((prev) => prev?.id === outcome.id ? { ...prev, status: "released", bonus } : prev);
       if (firstGiant(outcome)) setGiantLetGo((count) => count + 1);
       // The lake remembers the fish, so it may bite again at this bank another day, a little heavier.
       rememberReleased(outcome.species, outcome.weight, outcome.spot, Date.now(), outcome.lure);
@@ -837,9 +837,7 @@ export function DockPage() {
       }
       refresh().catch(() => undefined);
     } catch {
-      setReleaseError(true);
-    } finally {
-      setReleasing(false);
+      setRelease((prev) => prev?.id === outcome.id && prev.status === "pending" ? { id: outcome.id, status: "failed", retry: true } : prev);
     }
   };
   useEffect(() => setShareError(false), [game.outcome]);
@@ -896,7 +894,6 @@ export function DockPage() {
       setFieldSaved(false);
       setFieldLogError("");
       setPhotoSaved(false);
-      setReleaseError(false);
       return;
     }
     const { id, species, weight, spot: catchSpot, clean, notes, tag, giant, hour: caughtAt, lostFrom, closesLost } = game.outcome;
@@ -1241,15 +1238,15 @@ export function DockPage() {
           accuracy={me.profile.accuracy}
         />
         {padCursor && <i className="pad-cursor" aria-hidden style={{ left: padCursor.x, top: padCursor.y }} />}
-        {game.phase === "hookset" && (
-          <div className="strike-cue" role="alert" style={{ "--strike-ms": `${game.strikeWindowMs || hookWindowMs(me.profile.accuracy, mercy, me.level)}ms` } as CSSProperties}>
+        {game.phase === "hookset" && game.strikeWindow.ms > 0 && (
+          <div className="strike-cue" role="alert" style={{ "--strike-ms": `${game.strikeWindow.ms}ms` } as CSSProperties}>
             <strong>{t("Strike!")}</strong>
             <span className="cue-keys">{t("Click or Space")}</span>
             <span className="cue-touch">{t("Tap anywhere")}</span>
             <div className="cue-bar">
-              <i />
+              <i key={game.strikeWindow.at} />
               {/* From level 2, a mark where the shrinking bar passes the last moment for a solid hook. */}
-              {showsSolidMark(me.level) && <b aria-hidden style={{ left: `${(1 - solidStrikeMs(1, fightWind(wind.wind), tiedLure.current, false, false, me.level, lureTiers.get(tiedLure.current) === "lucky")) * 100}%` }} />}
+              {showsSolidMark(me.level) && <b aria-hidden style={{ left: `${(1 - game.strikeWindow.solidMs / game.strikeWindow.ms) * 100}%` }} />}
             </div>
           </div>
         )}
@@ -1574,7 +1571,12 @@ export function DockPage() {
         )}
         {game.fight && !game.outcome && <FightBar fight={game.fight} sim={game.sim} performance={game.performance} best={fightBest} note={hookNote} cleanRun={game.cleanRun} />}
         {game.outcome?.kind === "landed" && (
-          <div className={`landed-card rarity-${game.outcome.species.rarity}${landedGolden ? " golden" : ""}`}>
+          <div
+            className={`landed-card rarity-${game.outcome.species.rarity}${landedGolden ? " golden" : ""}`}
+            data-camera-control
+            data-release-retry={currentRelease?.retry || undefined}
+            data-release-bonus={releaseOffer.bonus || undefined}
+          >
             {fieldBeat && (
               <p className="catch-best" role="status">
                 <strong>{t("Personal best")}</strong>
@@ -1588,8 +1590,8 @@ export function DockPage() {
             </h2>
             <p className="catch-lore">{t(game.outcome.species.lore)}</p>
             <p className="catch-lure">{t(lure)}</p>
-            <p>{weightText(game.outcome.weight)} · {t(SPOT_LABELS[game.outcome.spot])}</p>
-            <p>
+            <p className="catch-score">{weightText(game.outcome.weight)} · {t(SPOT_LABELS[game.outcome.spot])}</p>
+            <p className="catch-score">
               {t("+{points} pts", {
                 // Once the catch is saved the card shows what the server paid; till then, what it should.
                 points: savedLanded?.points ?? catchPoints(
@@ -1662,6 +1664,7 @@ export function DockPage() {
                 {game.outcome.note}
               </p>
             )}
+            <p className="catch-recast" aria-hidden="true">{castHint("landed")}</p>
             <div className="catch-actions">
               {fieldSaved && (
                 <p className="catch-stamp quiet">{photoSaved ? t("Saved in the field log, with a photo") : t("Saved in the field log")}</p>
@@ -1696,7 +1699,7 @@ export function DockPage() {
                         : t("Release")}
                 </button>
               )}
-              {releaseError && (
+              {currentRelease?.status === "failed" && (
                 <p className="warn" role="alert">
                   {t("The fish could not be released right now. It is kept; try again when you're online.")}
                 </p>

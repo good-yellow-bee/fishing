@@ -1,4 +1,4 @@
-import { LAKE_CENTER_Z, LAKE_RX, LAKE_RZ, inLake, type LakeHour, type Sky as WeatherSky } from "@stillwater/shared";
+import { LAKE_CENTER_Z, LAKE_RX, LAKE_RZ, inLake, seeded, type LakeHour, type Sky as WeatherSky } from "@stillwater/shared";
 
 type Vec3 = readonly [number, number, number];
 type Eye = { x: number; y: number; z: number };
@@ -84,6 +84,18 @@ export const MIRROR_PX = 256;
 export const MIRROR_SPAN_X = LAKE_RX * 2;
 export const MIRROR_SPAN_Z = LAKE_RZ * 2;
 export const MIRROR_PY = Math.round((MIRROR_PX * MIRROR_SPAN_Z) / MIRROR_SPAN_X);
+
+/** One random point per cell limits clusters without lining up the wavelets. */
+export function forEachMirrorRipple(draw: (x: number, y: number, rx: number, ry: number) => void) {
+  const random = seeded(734);
+  const width = 12;
+  const height = 2;
+  for (let y = -height; y < MIRROR_PY + height; y += height) {
+    for (let x = -width; x < MIRROR_PX + width; x += width) {
+      draw(x + random() * width, y + random() * height, 6 + random() * 4, 1.1 + random() * 0.5);
+    }
+  }
+}
 
 /** World x-z to the mirror canvas: the far (north) shore at the top, as the lake's uv lays it out. */
 export function mirrorCanvasPoint(x: number, z: number) {

@@ -1,5 +1,8 @@
-/** The eye has to move this far, in meters, before the sun's glitter and the moon's road are laid again. */
-export const ROAD_RELAY = 1.5;
+import type { Camera } from "three";
+
+/** Surface glints follow nest sand and guards, before the bite rings. */
+export const GLINT_ORDER = 1.5;
+
 /** The sun's glitter runs this far out from the eye, in meters, toward the sun. */
 export const SUN_ROAD_NEAR = 8;
 export const SUN_ROAD_FAR = 24;
@@ -7,10 +10,8 @@ export const SUN_ROAD_FAR = 24;
 export const MOON_ROAD_NEAR = 7;
 export const MOON_ROAD_FAR = 28;
 
-/** Where the eye stands over the water: light on the water always runs from there toward the sun or moon. */
-export function roadFrom(eye: { x: number; z: number }) {
-  return { x: eye.x, z: eye.z };
-}
+/** The moon road follows the free orbit while easing the camera's collision offset. */
+export const moonCameraPull = new WeakMap<Camera, number>();
 
 /** Splits glints into their shimmer bands, one instanced mesh each. */
 export function roadBands<T extends { band: number }>(glints: readonly T[], bands: number) {

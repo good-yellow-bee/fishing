@@ -19,6 +19,41 @@ describe("rain puddles by the shack", () => {
     });
   });
 
+  it("keeps the entire ring inside each rotated 20-sided pool without shrinking central rings", () => {
+    PUDDLES.forEach(({ x, z, rx, rz, yaw }, p) => {
+      const cos = Math.cos(yaw);
+      const sin = Math.sin(yaw);
+      let leastClearance = Infinity;
+      let central = 0;
+      for (let i = 0; i < DROPS_PER_PUDDLE; i++) {
+        for (let frame = 0; frame < 1800; frame++) {
+          const drop = puddleRing(p, i, frame / 60);
+          if (drop.age < 0) {
+            expect(drop.radius).toBe(0);
+            continue;
+          }
+          const dx = drop.x - x;
+          const dz = drop.z - z;
+          const u = dx * cos - dz * sin;
+          const v = dx * sin + dz * cos;
+          if (Math.hypot(u / rx, v / rz) < 0.25) {
+            expect(drop.radius).toBeCloseTo(0.01 + 0.16 * drop.age);
+            central++;
+          }
+          for (let edge = 0; edge < 20; edge++) {
+            const angle = ((edge + 0.5) * Math.PI) / 10;
+            const nx = Math.cos(angle) / rx;
+            const nz = Math.sin(angle) / rz;
+            const distance = (Math.cos(Math.PI / 20) - u * nx - v * nz) / Math.hypot(nx, nz);
+            leastClearance = Math.min(leastClearance, distance - drop.radius);
+          }
+        }
+      }
+      expect(central).toBeGreaterThan(0);
+      expect(leastClearance).toBeGreaterThanOrEqual(0);
+    });
+  });
+
   it("are pricked by raindrops whose rings start inside the puddle and come and go", () => {
     PUDDLES.forEach((puddle, p) => {
       for (let i = 0; i < DROPS_PER_PUDDLE; i += 1) {

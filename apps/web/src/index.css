@@ -2799,6 +2799,14 @@ html[data-input="pad"] .fight-bar .on-pad {
     grid-column: 1 / -1;
   }
 
+  .landed-card .catch-actions .panel-btn {
+    margin-top: 0;
+    padding-inline: 6px;
+    text-align: center;
+  }
+}
+
+@media (max-width: 520px) and (orientation: landscape) {
   /* When the card has to scroll (the largest text), Release and Keep fishing stay in reach at its foot. */
   .landed-card .catch-actions {
     position: sticky;
@@ -2808,13 +2816,122 @@ html[data-input="pad"] .fight-bar .on-pad {
     /* Solid: at 0.98 the card's blurred backdrop let the scrolled-under description show through the buttons. */
     background: rgb(239, 224, 194);
   }
+}
 
-  .landed-card .catch-actions .panel-btn {
-    margin-top: 0;
-    padding-inline: 6px;
-    text-align: center;
+.landed-card .catch-recast {
+  display: none;
+}
+
+/* Keep the live hint for screen readers when its text moves onto the card. */
+@media (max-width: 520px) and (orientation: portrait) {
+  .scene-wrap:has(> .landed-card) > .stance-chip {
+    left: auto;
+    right: 8px;
+    max-width: 30%;
+  }
+
+  .scene-wrap:has(> .landed-card) > .hint {
+    clip-path: inset(50%);
+  }
+
+  .landed-card .catch-recast {
+    display: block;
+  }
+
+  .landed-card {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: center;
+    bottom: 8px;
+    padding-top: 6px;
+    overflow-wrap: anywhere;
+    scroll-padding-block: 5px;
+  }
+
+  .landed-card:not([data-release-retry], :has(.warn)) {
+    max-height: max(16%, var(--catch-height, 132px));
+  }
+
+  /* Removing the alert during a retry must not expose the water under the finger. */
+  .landed-card[data-release-retry] {
+    height: 100%;
+    align-content: flex-start;
+  }
+
+  .landed-card .catch-actions:has(.released) {
+    grid-template-rows: auto auto 1fr;
+  }
+
+  /* Keep the entire Release column free of actions under a second tap. */
+  .landed-card .catch-actions .released {
+    grid-column: 1;
+    grid-row: 1 / span 3;
+    align-self: start;
+    letter-spacing: normal;
+    margin: 0;
+  }
+
+  .landed-card .released ~ .panel-btn {
+    grid-column: 2;
+    align-self: start;
+  }
+
+  .landed-card .released + .panel-btn {
+    min-height: 56px;
+  }
+
+  /* The release offer can include both the nest and a trophy bonus. */
+  .landed-card[data-release-bonus] {
+    --catch-height: 168px;
+  }
+
+  .landed-card h2,
+  .landed-card .catch-score {
+    order: -2;
+    margin: 0 4px;
+  }
+
+  .landed-card .catch-score {
+    font-size: 14px;
+  }
+
+  .landed-card h2 {
+    font-size: 22px;
+    flex-basis: 100%;
+  }
+
+  .landed-card .catch-actions {
+    order: -1;
+    flex-basis: 100%;
+    margin: 6px 0 12px;
+  }
+
+  .landed-card .catch-actions .released,
+  .landed-card .catch-actions :nth-child(-n + 2 of .panel-btn) {
+    order: -1;
+  }
+
+  .landed-card .catch-actions .quiet {
+    order: 1;
+  }
+
+  .landed-card .catch-stamp:not(.quiet, .golden, .released),
+  .landed-card .warn {
+    color: var(--ink);
   }
 }
+
+@media (max-width: 359px) and (orientation: portrait) {
+  html[data-text-size="larger"] .landed-card {
+    padding-inline: 8px;
+    --catch-height: 168px;
+  }
+
+  html[data-text-size] .landed-card[data-release-bonus] {
+    --catch-height: 228px;
+  }
+}
+
 .catch-sync {
   position: absolute;
   z-index: 5;
@@ -3832,6 +3949,197 @@ html[data-contrast="high"] .sound-captions li {
   color: #fff;
 }
 
+.fight-conditions {
+  display: contents;
+}
+
+.fight-bar .fight-wide {
+  display: none;
+}
+
+@media (min-width: 768px) and (min-height: 501px) {
+  /* Keep the same links in the tab order without counting the bottom row in --hud-bottom. */
+  .hud:has(+ .scene-wrap[data-phase="fight"]) {
+    display: contents;
+  }
+
+  .hud:has(+ .scene-wrap[data-phase="fight"]) .hud-stats {
+    position: absolute;
+    bottom: calc(6px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 6;
+    width: max-content;
+    padding: 5px 8px;
+    background: inherit;
+    border: inherit;
+  }
+
+  .hud:has(+ .scene-wrap[data-phase="fight"]) :is(.hud-brand, .hud-stats > :not(.hud-link)),
+  .scene-wrap[data-phase="fight"] :is(.camera-help, .stance-chip, .walkthrough ol, .fight-clean, .fight-best),
+  .scene-wrap[data-phase="fight"][data-walkthrough="1"] .fight-controls,
+  .scene-wrap[data-phase="fight"] .fight-bar:has(.fight-note) .fight-controls {
+    display: none;
+  }
+
+  .scene-wrap[data-phase="fight"] .fight-bar {
+    top: max(6px, env(safe-area-inset-top));
+    bottom: auto;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    width: auto;
+    transform: none;
+    display: grid;
+    grid-template-columns: 1fr 1.2fr 1.45fr;
+    align-items: center;
+    gap: 2px 14px;
+    padding: 6px 12px;
+    line-height: 1.15;
+  }
+
+  /* A transform on the card would move the fixed instructions with it. */
+  .scene-wrap[data-phase="fight"] .fight-bar.surging {
+    animation: fight-pulse 0.45s ease-in-out infinite;
+  }
+
+  .fight-bar header {
+    grid-area: 1 / 1 / 3;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 8px;
+    margin: 0;
+    text-align: center;
+  }
+
+  .fight-bar h2 {
+    font-size: 18px;
+  }
+
+  .fight-bar .fight-drag {
+    grid-area: 3 / 1 / 5;
+    margin: 0;
+  }
+
+  .fight-bar :is(.fight-label, .bar) {
+    grid-column: 2;
+    margin: 0;
+  }
+
+  .fight-bar .fight-label {
+    display: flex;
+    justify-content: space-between;
+    gap: 6px;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  .fight-bar .fight-status {
+    grid-area: 1 / 3 / 3;
+    margin: 0;
+    font-size: 13px;
+    font-weight: 600;
+  }
+
+  .fight-bar .fight-steer {
+    grid-area: 3 / 3 / 5;
+    margin: 0;
+  }
+
+  .fight-bar .warn {
+    grid-area: 1 / 2 / 3 / 4;
+  }
+
+  .fight-bar :is(.fight-drag-line, .fight-water:not(.fight-risk)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .fight-conditions:has(.fight-risk) {
+    display: block;
+    grid-column: 1 / -1;
+    text-align: center;
+    font-size: 11px;
+  }
+
+  .scene-wrap[data-phase="fight"] .fight-bar .fight-risk {
+    display: inline;
+    margin: 0 5px;
+  }
+
+  .scene-wrap[data-phase="fight"] .fight-note {
+    font-size: 11px;
+    text-align: center;
+  }
+
+  .scene-wrap[data-phase="fight"][data-walkthrough="1"] .fight-note {
+    margin-bottom: calc(var(--coach-h, 44px) + 4px);
+  }
+
+  .scene-wrap[data-phase="fight"] :is(.walkthrough, .fight-controls, .fight-note) {
+    position: fixed;
+    top: auto;
+    right: auto;
+    bottom: calc(56px + env(safe-area-inset-bottom));
+    left: 50%;
+    transform: translateX(-50%);
+    width: max-content;
+    max-width: calc(100% - 32px);
+    padding: 2px 8px;
+    line-height: 1.15;
+    margin: 0;
+    background: var(--ink);
+    color: var(--paper);
+  }
+
+  .scene-wrap[data-phase="fight"] .walkthrough {
+    grid-template-columns: 1fr auto;
+    align-items: center;
+  }
+
+  .scene-wrap[data-phase="fight"] .walkthrough-skip {
+    position: static;
+    margin: 0;
+    color: inherit;
+  }
+}
+
+@media (pointer: fine) and (min-width: 960px) and (min-height: 501px) {
+  .hud:has(+ .scene-wrap[data-phase="fight"]) .hud-stats {
+    left: auto;
+    right: 8px;
+    transform: none;
+  }
+
+  .scene-wrap[data-phase="fight"] :is(.walkthrough, .fight-controls, .fight-note) {
+    left: 8px;
+    bottom: calc(6px + env(safe-area-inset-bottom));
+    transform: none;
+    width: calc(100% - 402px);
+  }
+}
+
+@media (pointer: coarse) and (min-width: 768px) and (min-height: 501px) {
+  .scene-wrap[data-phase="fight"] :is(.walkthrough, .fight-controls, .fight-note) {
+    max-width: min(52%, calc(100% - 328px));
+  }
+}
+
+@media (pointer: coarse) and (min-width: 768px) and (max-width: 959px) and (min-height: 501px) {
+  .hud:has(+ .scene-wrap[data-phase="fight"]) .hud-stats {
+    display: grid;
+    grid-template-columns: repeat(3, auto);
+    row-gap: 0;
+  }
+
+  .scene-wrap[data-phase="fight"] :is(.walkthrough, .fight-controls, .fight-note) {
+    bottom: calc(88px + env(safe-area-inset-bottom));
+  }
+}
+
 /* A phone held sideways: little height, so the header shrinks to one row and the panels tuck into the corners. */
 /* A short screen: a phone held sideways, or a window zoomed in (a 1366x768 laptop at 175-200% is 683-780 by 330-380),
    which used to get the narrow, stacked layout and lost the lake under its header and the coach. */
@@ -4133,37 +4441,132 @@ html[data-contrast="high"] .sound-captions li {
   }
 }
 
-/* In a fight on a phone held sideways with large or larger text, the card ran up over the top bar, and with the largest
-   off the top of the screen. As on an upright phone, the thumb button says Reel and the status line says when to let go,
-   so the card's hold-and-release line goes, and the bar's status chips step aside so its links fit one row. */
+/* A side panel covers the line on casts toward that side. */
 @media (pointer: coarse) and (max-height: 500px) {
   html[data-text-size] .hud:has(+ .scene-wrap[data-phase="fight"]) :is(.hour-chip, .sky-chip, .level-chip, .points-chip),
-  html[data-text-size] .scene-wrap[data-phase="fight"] :is(.walkthrough, .stance-chip) {
-    display: none;
-  }
-
-  /* At any text size the card, grown by a fish's habits, reached the bank chip's corner at the top left: the chip steps
-     aside for the fight too. */
+  .scene-wrap[data-phase="fight"] .walkthrough ol,
   .scene-wrap[data-phase="fight"] .stance-chip {
     display: none;
-  }
-
-  /* Held sideways the fight fills the middle of the screen (from about 30% to 60% of its width): the card takes the
-     side away from the Reel button, above the steering buttons in that corner, and the header steps aside for it. */
-  .fight-bar {
-    bottom: calc(96px + env(safe-area-inset-bottom));
-    left: 8px;
-    width: min(320px, calc(32vw / var(--text-zoom, 1)));
-    transform: none;
   }
 
   .hud:has(+ .scene-wrap[data-phase="fight"]) {
     visibility: hidden;
   }
 
-  html[data-hand="left"] .fight-bar {
-    right: 8px;
-    left: auto;
+  .fight-bar {
+    top: max(1px, env(safe-area-inset-top));
+    bottom: auto;
+    left: max(8px, env(safe-area-inset-left));
+    right: max(8px, env(safe-area-inset-right));
+    width: auto;
+    display: grid;
+    grid-template-columns: 37fr 37fr 26fr;
+    column-gap: 6px;
+    align-items: center;
+    padding: 1px 6px;
+    line-height: 1;
+    transform: none;
+  }
+
+  .fight-bar header {
+    grid-area: 1 / 3;
+    text-align: center;
+    flex-wrap: wrap;
+    justify-content: center;
+    column-gap: 4px;
+    margin: 0;
+    font-size: 12px;
+  }
+
+  .fight-bar h2 {
+    font-size: 14px;
+  }
+
+  .fight-bar :is(.fight-label, .bar) {
+    grid-column: 1;
+    margin: 0;
+  }
+
+  .fight-bar .bar {
+    height: 11px;
+  }
+
+  .fight-bar .fight-label {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 4px;
+    letter-spacing: normal;
+    text-transform: none;
+  }
+
+  .fight-bar .fight-drag {
+    grid-area: 2 / 3 / 5;
+    margin: 0;
+  }
+
+  .fight-bar .fight-status {
+    grid-area: 1 / 2 / 3;
+    margin: 0;
+    font-weight: 600;
+  }
+
+  .fight-bar .fight-steer {
+    grid-area: 3 / 2 / 5;
+    margin: 0;
+  }
+
+  .fight-bar .warn {
+    grid-area: 1 / 1 / 2 / 3;
+    text-align: center;
+  }
+
+  .fight-bar .fight-conditions:has(.fight-risk) {
+    display: block;
+    grid-column: 1 / -1;
+    font-size: 11px;
+    text-align: center;
+  }
+
+  .scene-wrap[data-phase="fight"] .fight-bar .fight-risk {
+    display: inline;
+    margin: 0 4px;
+    font-family: Fraunces, serif;
+  }
+
+  .fight-bar :is(.fight-best, .fight-water:not(.fight-risk)) {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip: rect(0 0 0 0);
+    white-space: nowrap;
+  }
+
+  .scene-wrap[data-phase="fight"] .walkthrough {
+    top: auto;
+    bottom: max(2px, env(safe-area-inset-bottom));
+    left: 164px;
+    right: 164px;
+    grid-template-columns: 1fr auto;
+    align-items: center;
+    max-width: 320px;
+    padding: 0 6px;
+    line-height: 1.1;
+  }
+
+  .scene-wrap[data-phase="fight"]:not(:has(.steer-buttons)) .walkthrough {
+    left: 112px;
+    right: 112px;
+  }
+
+  .scene-wrap[data-phase="fight"] .walkthrough p {
+    font-size: 13px;
+  }
+
+  .scene-wrap[data-phase="fight"] .walkthrough-skip {
+    margin: 0;
+    color: inherit;
   }
 
   /* A wait hint opened past Read more ran up over the bank chip and the header (at 640 x 300 with larger text). The stick
@@ -4197,6 +4600,61 @@ html[data-contrast="high"] .sound-captions li {
   .fight-bar :is(.fight-controls, .fight-clean, .fight-habit),
   .scene-wrap:has(.steer-buttons):not([data-walkthrough="1"]) .fight-bar .fight-steer[data-call="calm"] {
     display: none;
+  }
+}
+
+@media (pointer: coarse) and (max-height: 500px) and (max-width: 760px) {
+  .fight-bar {
+    grid-template-columns: 36fr 32fr 18fr 14fr;
+    column-gap: 4px;
+    font-family: Fraunces, serif;
+  }
+
+  .fight-bar .bar {
+    height: 7px;
+  }
+
+  .fight-bar header {
+    grid-area: 1 / 3 / 5;
+    font-size: 11px;
+  }
+
+  .fight-bar h2 {
+    font-size: 12px;
+  }
+
+  .fight-bar :is(.fight-status, .fight-steer) {
+    font-size: 11px;
+    line-height: 0.9;
+  }
+
+  .fight-bar .fight-status {
+    padding-top: 1px;
+  }
+
+  .scene-wrap:not([data-walkthrough="1"]) .fight-bar:has(.fight-steer[data-call="calm"]) .fight-status {
+    grid-row: 1 / 5;
+  }
+
+  .fight-bar .fight-drag {
+    grid-area: 1 / 4 / 5;
+  }
+
+  .fight-bar .fight-drag-btn {
+    padding-inline: 2px;
+  }
+
+  .scene-wrap[data-phase="fight"] .walkthrough {
+    right: 112px;
+  }
+
+  .scene-wrap[data-phase="fight"]:not(:has(.steer-buttons)) .walkthrough {
+    right: 34%;
+  }
+
+  html[data-hand="left"] .scene-wrap[data-phase="fight"]:has(.steer-buttons) .walkthrough {
+    left: 112px;
+    right: 164px;
   }
 }
 

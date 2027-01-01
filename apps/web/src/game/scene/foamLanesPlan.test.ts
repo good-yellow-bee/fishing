@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { inLake } from "@stillwater/shared";
-import { foamLanes, foamLanesAmount } from "./foamLanesPlan";
+import { foamLanes, foamLanesAmount, foamPointAlpha } from "./foamLanesPlan";
 import { WHITECAP_MIN_WIND } from "./whitecapLife";
 import { waterDepth } from "./water";
 
@@ -31,6 +31,23 @@ describe("wind lanes of foam", () => {
       const along = ((last.x - first.x) * STRONG.x + (last.z - first.z) * STRONG.z) / speed;
       expect(along / run).toBeGreaterThan(0.95);
     }
+  });
+
+  it.each([[3, 1], [4, 1], [5, 2], [17, 3]])("softens both tips but keeps a visible core over %i points", (count, fade) => {
+    const points = Array.from({ length: count }, (_, x) => ({ x, z: 0 }));
+    const dash = { points, width: 0.2, alpha: 0.6 };
+    const profile = () => points.map((_, i) => foamPointAlpha(dash, i));
+    const opacity = profile();
+    expect(opacity).toEqual(profile());
+    for (const end of [opacity, [...opacity].reverse()]) {
+      expect(end[0]).toBeGreaterThan(0);
+      expect(end[0]).toBeLessThan(dash.alpha * 0.25);
+      for (let i = 1; i <= fade; i++) expect(end[i]).toBeGreaterThan(end[i - 1]!);
+    }
+    const core = opacity.slice(fade, -fade);
+    if (core.length > 1) expect(new Set(core).size).toBeGreaterThan(1);
+    expect(Math.min(...core)).toBeGreaterThan(dash.alpha * 0.8);
+    expect(Math.max(...opacity)).toBeLessThanOrEqual(dash.alpha);
   });
 
   it("are the same every time for the same wind", () => {

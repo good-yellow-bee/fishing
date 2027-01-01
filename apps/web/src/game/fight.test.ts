@@ -577,6 +577,37 @@ describe("turning runs", () => {
   });
 });
 
+describe("fight animation timing", () => {
+  it.each([
+    ["smallmouth-bass", "jump"],
+    ["pike", "roll"],
+    ["rainbow-trout", "jump"],
+    ["walleye", "shake"],
+  ] as const)("times the %s motion from its first active frame on the fight clock", (id, move) => {
+    const { sim, step } = makeFight(fish(id), 2, 5, () => 0);
+    if (move === "roll") sim.line = LAST_RUN_LINE - 0.01;
+    const active = () => move === "shake" ? sim.shake : sim.surge === 2 && sim[move];
+    let now = 0;
+    while (!active() && now < 10_000) step((now += 50), 0.05, false);
+    expect(active()).toBe(true);
+    expect(sim.motion?.ageMs).toBe(0);
+    step((now += 150), 0.05, false);
+    expect(sim.motion?.ageMs).toBe(150);
+    const frozen = { ...sim.motion };
+    step(now, 0, false);
+    expect(sim.motion).toEqual(frozen);
+    step(now + 50, 0.05, false);
+    expect(sim.motion?.ageMs).toBe(200);
+    if (id === "rainbow-trout") {
+      expect(sim.tailWalk).toBe(true);
+      step(now + 750, 0.05, false);
+      expect(sim.motion).toEqual({ ageMs: 900, remainingMs: JUMP_MS * TAIL_WALK - 900 });
+    }
+    step(now + 1300, 0.05, false);
+    expect(sim.motion).toBeUndefined();
+  });
+});
+
 describe("leaps", () => {
   /** Steps a fight with a fixed hand, recording each run's kind as it starts. */
   function runs(id: string, reeling: (sim: FightSim) => boolean, ms = 30_000, topwater = false) {

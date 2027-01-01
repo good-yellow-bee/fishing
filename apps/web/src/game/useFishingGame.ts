@@ -219,10 +219,12 @@ export type Outcome =
   | { kind: "miss"; message: string; fish?: { species: FishSpecies; weight: number } }
   | { kind: "error"; message: string };
 
+type FightPointer = { id: number; touch: boolean };
+
 type Timers = {
   wait?: number;
   hook?: number;
-  snap?: number;
+  snap?: { id?: number; started: number; left: number; run: () => void };
   nibbles?: number[];
   snag?: number;
   /** A following pike's turn and its leaving, while the angler figure-eights the lure. */
@@ -701,26 +703,34 @@ export function useFishingGame(
   const powerRef = useRef(0);
   /** The power the last cast was released at, failed casts included, for the cast meter's aiming mark. */
   const lastCastRef = useRef<number | null>(null);
-  const holdingRef = useRef(false);
+  const castKeyRef = useRef(false);
   const holdStartRef = useRef(0);
   const castPointerRef = useRef<number | null>(null);
   const biteRef = useRef<{ species: FishSpecies; weight: number } | null>(null);
-  /** When the bite's strike window opened, and how long it stays open. */
-  const biteWindowRef = useRef({ at: 0, ms: 0 });
+  /** The cue and the strike handler share the limits set when this window opens. */
+  const [strikeWindow, setStrikeWindow] = useState({ at: 0, ms: 0, solidMs: 0 });
+  const biteWindowRef = useRef(strikeWindow);
   const fightRef = useRef<Fight | null>(null);
   const runtimeRef = useRef<FightRuntime | null>(null);
+  const fightClockRef = useRef({ last: 0, skipped: 0, paused: false });
   const simRef = useRef<FightSim | null>(null);
   const performanceRef = useRef<FightPerformance | null>(null);
   const reelKeyRef = useRef(false);
-  const reelPointerRef = useRef<number | null>(null);
+  const reelPointerRef = useRef<FightPointer | null>(null);
   /** Rod pulled left or right against a run: from ← → / A D (and a pad's stick) or a held side button. */
   const steerKeysRef = useRef({ left: false, right: false });
-  const steerPointerRef = useRef<{ id: number; side: -1 | 1 } | null>(null);
+  const steerPointerRef = useRef<(FightPointer & { side: -1 | 1 }) | null>(null);
   /** Toggle reel mode: on until the next press. */
   const reelLatchRef = useRef(false);
-  /** In toggle mode a press flips reeling; the press that set the hook always starts it. */
-  const latchReel = (striking: boolean) => {
-    reelLatchRef.current = striking ? true : !reelLatchRef.current;
+  /** Only pointers still down can be cancelled. Space and completed taps are ready. */
+  const netPressesRef = useRef(new Set<number | "ready">());
+  const pressReel = (striking: boolean, pointer?: FightPointer) => {
+    const atNet = simRef.current?.netting;
+    if (atNet && document.visibilityState === "hidden") return;
+    if (pointer) reelPointerRef.current = pointer;
+    else reelKeyRef.current = true;
+    if (atNet) netPressesRef.current.add(pointer?.id ?? "ready");
+    else reelLatchRef.current = striking || !reelLatchRef.current;
   };
   const spotRef = useRef<SpotId>("dock");
   const hotspotRef = useRef<Hotspot | null>(null);
@@ -844,8 +854,6 @@ export function useFishingGame(
   const [fishedHard, setFishedHard] = useState<readonly SpotId[]>([]);
   const [lurking, setLurking] = useState(false);
   const [lurkerCloseInMs, setLurkerCloseInMs] = useState(0);
-  /** How long this bite's fish holds the bait, so the strike cue runs out when it lets go. */
-  const [strikeWindowMs, setStrikeWindowMs] = useState(0);
   const [hint, setHint] = useState(() => idleHint("dock"));
   /** The angler's headlamp, switched on by the player; it only lights the water at night. */
   const [lamp, setLamp] = useState(false);
@@ -888,7 +896,7 @@ export function useFishingGame(
     biteDueRef.current = null;
     falseStrikeAtRef.current = null;
     window.clearTimeout(timers.current.hook);
-    window.clearTimeout(timers.current.snap);
+    window.clearTimeout(timers.current.snap?.id);
     timers.current.nibbles?.forEach((id) => window.clearTimeout(id));
     timers.current.figure?.forEach((id) => window.clearTimeout(id));
     figureRef.current = null;
@@ -897,6 +905,31 @@ export function useFishingGame(
     timers.current.shown?.();
     timers.current = {};
     snagRef.current = null;
+  };
+
+  const cancelPointers = (id?: number) => {
+    const reel = reelPointerRef.current;
+    const steer = steerPointerRef.current;
+    const cancelReel = id === undefined || id === reel?.id;
+    const cancelSteer = id === undefined || id === steer?.id;
+    if (!cancelReel && !cancelSteer) return;
+    // Only an interrupted two-finger gesture also stops a toggled reel.
+    const pair = reel?.touch && steer?.touch;
+    if (pair) {
+      reelLatchRef.current = false;
+      netPressesRef.current.delete(reel.id);
+    }
+    if (pair || cancelReel) reelPointerRef.current = null;
+    if (pair || cancelSteer) steerPointerRef.current = null;
+  };
+
+  const releaseControls = () => {
+    cancelPointers();
+    netPressesRef.current.clear();
+    reelKeyRef.current = false;
+    steerKeysRef.current = { left: false, right: false };
+    fightInput.reeling = false;
+    fightInput.steer = 0;
   };
 
   const clearFight = () => {
@@ -910,13 +943,8 @@ export function useFishingGame(
     runtimeRef.current = null;
     simRef.current = null;
     performanceRef.current = null;
-    reelKeyRef.current = false;
-    reelPointerRef.current = null;
+    releaseControls();
     reelLatchRef.current = false;
-    fightInput.reeling = false;
-    steerKeysRef.current = { left: false, right: false };
-    steerPointerRef.current = null;
-    fightInput.steer = 0;
     fx.drag.stop();
     const surface = surfaceRef.current;
     if (surface) {
@@ -931,7 +959,7 @@ export function useFishingGame(
 
   const resetToIdle = useCallback((message: string, phase: "idle" | "result" = "idle") => {
     clearTimers();
-    holdingRef.current = false;
+    castKeyRef.current = false;
     castPointerRef.current = null;
     castHotspotRef.current = false;
     castFrenzyRef.current = false;
@@ -997,16 +1025,19 @@ export function useFishingGame(
     const hookWise = !!(recaughtRef.current?.foe || recaughtRef.current?.lost);
     const next = { species, weight, underpowered, water, windy, lightHook, line: castLineRef.current, wired, bitThrough, weedFrays, pads, farRock, weedBall, edge, bed, foam, rising, lantern, fired, hookWise, strongLift: liftsStickerInOne(species.id, current.strength) };
     fightRef.current = next;
+    fightClockRef.current = { last: performance.now(), skipped: 0, paused: document.visibilityState === "hidden" };
     setFight(next);
     setPhaseBoth("fight");
     if (underpowered) {
       setHint(t("This fish is too heavy for your line."));
-      timers.current.snap = window.setTimeout(() => {
+      const run = () => {
         fx.snap();
         fx.haptic("snap");
         setOutcome({ kind: "broke", message: t("{fish} snapped the line.", { fish: t(species.name) }) });
         resetToIdle(current.strength < species.minStrength ? t("Line parted. Spend points on Strength.") : t("Line parted. Spend points on Accuracy."));
-      }, 1400);
+      };
+      const left = 1400;
+      timers.current.snap = { run, left, started: performance.now(), id: fightClockRef.current.paused ? undefined : window.setTimeout(run, left) };
     } else {
       const runtime = makeFight(species, weight, current.strength, Math.random, fishTireMulForLevel(anglerLevel(current.lifetimePoints)) * seasonTireMul(season, species.id) * warmTireMul(season, species.id, sky, spotRef.current) * runTireMul(season, species.id) * nestTireMul(season, species.id, spotRef.current) * nightTireMul(hourRef.current, species.id) * spentTireMul(season, species.id) * twilightTireMul(hourRef.current, species.id) * springRunTireMul(season, species.id, spotRef.current) * currentTireMul(species.id, spotRef.current) * fallFeedTireMul(season, species.id) * rainHunterTireMul(sky, species.id) * summerStrengthTireMul(season, species.id), water, windy, isTopwater(lureRef?.current) || rising, hasTrebles(lureRef?.current) || deep, seasonTireMul(season, species.id) > 1, isTrophyWeight(species, weight), floodedInlet(spotRef.current, season, sky), frayedRef.current, deep && !wired, lineSnapForLevel(anglerLevel(current.lifetimePoints)), turnCutMulForLevel(anglerLevel(current.lifetimePoints)), netsFish(species, mercyRef.current), { farRock, weedBall, edge, bed, foam, lantern, fired: fired || hookWise, lineSnap: LINE_SNAP[castLineRef.current], lineCover: LINE_COVER[castLineRef.current], weedFrays, lightLine: castLineRef.current === "light", heavyLine: castLineRef.current === "heavy" });
       runtimeRef.current = runtime;
@@ -1105,8 +1136,8 @@ export function useFishingGame(
     const bitten = biteRef.current;
     if (!bitten) return;
     window.clearTimeout(timers.current.hook);
-    const { at, ms } = biteWindowRef.current;
-    const strike = { elapsedMs: Math.max(0, performance.now() - at), solidMs: solidStrikeMs(ms, fightWind(windRef.current), lureRef?.current, dullRef.current, castLongRef.current, anglerLevel(profile.lifetimePoints), luckyLuresRef.current.has(lureRef?.current ?? "")), windowMs: ms };
+    const { at, ms, solidMs } = biteWindowRef.current;
+    const strike = { elapsedMs: Math.max(0, performance.now() - at), solidMs, windowMs: ms };
     fx.splash();
     fx.haptic("strike");
     beginFight(bitten.species, bitten.weight, profile, strike);
@@ -1561,8 +1592,11 @@ export function useFishingGame(
         const openWindow = () => {
           const heldMs = Math.round(hookWindowMs(current.accuracy, mercyNow, anglerLevel(current.lifetimePoints)) * (castLampRef.current ? LAMP_WINDOW : 1));
           const windowMs = style === "light" ? Math.round(heldMs * LIGHT_HOLD) : style === "gulp" ? Math.round(heldMs * GULP_HOLD) : style === "snatch" ? Math.round(heldMs * SNATCH_HOLD) : heldMs;
-          biteWindowRef.current = { at: performance.now(), ms: windowMs };
-          setStrikeWindowMs(windowMs);
+          const lure = lureRef?.current;
+          const strikeLevel = anglerLevel((profileRef.current ?? current).lifetimePoints);
+          const solidMs = solidStrikeMs(windowMs, fightWind(windRef.current), lure, dullRef.current, castLongRef.current, strikeLevel, luckyLuresRef.current.has(lure ?? ""));
+          biteWindowRef.current = { at: performance.now(), ms: windowMs, solidMs };
+          setStrikeWindow(biteWindowRef.current);
           timers.current.hook = window.setTimeout(() => {
             if (phaseRef.current !== "hookset") return;
             // Gone to another tab mid-bite: the fish keeps the bait, and a fresh window opens on the way back.
@@ -1654,7 +1688,7 @@ export function useFishingGame(
 
   const releaseCast = useCallback(() => {
     if (phaseRef.current !== "casting" || !profile) return;
-    holdingRef.current = false;
+    castKeyRef.current = false;
     const castPower = Math.min(1, (performance.now() - holdStartRef.current) / 900);
     powerRef.current = castPower;
     lastCastRef.current = castPower;
@@ -1759,7 +1793,7 @@ export function useFishingGame(
       return;
     }
     setOutcome(null);
-    holdingRef.current = true;
+    castKeyRef.current = via === "key";
     holdStartRef.current = performance.now();
     powerRef.current = 0;
     setPhaseBoth("casting");
@@ -1892,8 +1926,18 @@ export function useFishingGame(
   }, [resetToIdle, setTheHook, startCast]);
 
   useEffect(() => {
+    const controlOwnsKey = (event: KeyboardEvent, castSpace: boolean) => {
+      if (!(event.target instanceof HTMLElement)) return false;
+      if (event.target.closest("input, textarea, select, [contenteditable]")) return true;
+      return !castSpace && !!event.target.closest("button, a");
+    };
     const down = (event: KeyboardEvent) => {
-      if (event.target instanceof HTMLElement && event.target.closest("button, a, input, textarea, select, [contenteditable]")) return;
+      const castRepeat = event.code === "Space" && event.repeat && castKeyRef.current;
+      if (controlOwnsKey(event, castRepeat)) return;
+      if (castRepeat) {
+        event.preventDefault();
+        return;
+      }
       const side = steerSide(event.code);
       if (side && phaseRef.current === "fight") {
         event.preventDefault();
@@ -1905,33 +1949,48 @@ export function useFishingGame(
       const striking = phaseRef.current !== "fight";
       if (striking) strikeOrCast("key");
       // The same press may have just set the hook — count it as reeling.
-      if (phaseRef.current === "fight") {
-        reelKeyRef.current = true;
-        latchReel(striking);
-      }
+      if (phaseRef.current === "fight") pressReel(striking);
     };
     const up = (event: KeyboardEvent) => {
       // Let go of a steer key wherever focus went, so the rod never stays pulled.
       const side = steerSide(event.code);
       if (side) steerKeysRef.current[side < 0 ? "left" : "right"] = false;
-      if (event.target instanceof HTMLElement && event.target.closest("button, a, input, textarea, select, [contenteditable]")) return;
       if (event.code !== "Space") return;
       reelKeyRef.current = false;
+      const castSpace = castKeyRef.current;
+      castKeyRef.current = false;
+      if (controlOwnsKey(event, castSpace)) return;
       if (phaseRef.current === "casting") {
         event.preventDefault();
         releaseCast();
       }
     };
     const onBlur = () => {
-      reelKeyRef.current = false;
-      steerKeysRef.current = { left: false, right: false };
-      reelPointerRef.current = null;
+      releaseControls();
       if (phaseRef.current === "casting") resetToIdle(castHint("cancelled"));
     };
+    const onVisibilityChange = () => {
+      if (phaseRef.current !== "fight") return;
+      const snap = timers.current.snap;
+      if (document.visibilityState === "hidden") {
+        releaseControls();
+        fightClockRef.current.paused = true;
+        if (snap && snap.id !== undefined) {
+          window.clearTimeout(snap.id);
+          snap.id = undefined;
+          snap.left -= performance.now() - snap.started;
+        }
+      } else if (snap && snap.id === undefined) {
+        snap.started = performance.now();
+        snap.id = window.setTimeout(snap.run, snap.left);
+      }
+    };
+    document.addEventListener("visibilitychange", onVisibilityChange);
     window.addEventListener("keydown", down);
     window.addEventListener("keyup", up);
     window.addEventListener("blur", onBlur);
     return () => {
+      document.removeEventListener("visibilitychange", onVisibilityChange);
       window.removeEventListener("keydown", down);
       window.removeEventListener("keyup", up);
       window.removeEventListener("blur", onBlur);
@@ -1942,7 +2001,9 @@ export function useFishingGame(
     const surface = surfaceRef.current;
     if (!surface) return;
     const down = (event: PointerEvent) => {
-      if (event.pointerType === "touch" && !event.isPrimary) {
+      const touch = event.pointerType === "touch";
+      const extraTouch = touch && !event.isPrimary;
+      if (extraTouch && phaseRef.current !== "fight") {
         if (phaseRef.current === "casting") resetToIdle(t("Camera moved. Hold one finger or Space to cast."));
         // The first finger of a camera pinch was not a strike, so take back its "too early" hint.
         if (phaseRef.current === "waiting") {
@@ -1964,13 +2025,15 @@ export function useFishingGame(
         return;
       }
       const target = event.target as HTMLElement;
-      // The side buttons pull the rod against a run; a second finger may hold one while the first reels.
+      // A second finger can take only the free control.
       const steerButton = target.closest<HTMLElement>("[data-steer]");
       if (steerButton) {
-        if (phaseRef.current === "fight") steerPointerRef.current = { id: event.pointerId, side: steerButton.dataset.steer === "-1" ? -1 : 1 };
+        if (extraTouch && (!reelPointerRef.current?.touch || steerPointerRef.current)) return;
+        if (phaseRef.current === "fight") steerPointerRef.current = { id: event.pointerId, touch, side: steerButton.dataset.steer === "-1" ? -1 : 1 };
         return;
       }
-      if (!event.isPrimary || event.button !== 0) return;
+      if (event.button !== 0) return;
+      if (!event.isPrimary && (!touch || !steerPointerRef.current?.touch || reelPointerRef.current)) return;
       // The thumb button is a press on the water that sits under a thumb.
       const thumb = target.closest("[data-thumb-strike]") !== null;
       if (!thumb && target.closest("button, a, input, select, label, [data-camera-control], [data-lure-choice]")) return;
@@ -1981,13 +2044,11 @@ export function useFishingGame(
         strikeOrCast("pointer");
       }
       // The same press may have just set the hook — count it as reeling.
-      if (phaseRef.current === "fight") {
-        reelPointerRef.current = event.pointerId;
-        latchReel(striking);
-      }
+      if (phaseRef.current === "fight") pressReel(striking, { id: event.pointerId, touch });
     };
     const up = (event: PointerEvent) => {
-      if (event.pointerId === reelPointerRef.current) reelPointerRef.current = null;
+      if (netPressesRef.current.delete(event.pointerId)) netPressesRef.current.add("ready");
+      if (event.pointerId === reelPointerRef.current?.id) reelPointerRef.current = null;
       if (event.pointerId === steerPointerRef.current?.id) steerPointerRef.current = null;
       if (phaseRef.current === "fight") return;
       if (event.pointerId !== castPointerRef.current) return;
@@ -1995,8 +2056,8 @@ export function useFishingGame(
       if (phaseRef.current === "casting") releaseCast();
     };
     const cancel = (event: PointerEvent) => {
-      if (event.pointerId === reelPointerRef.current) reelPointerRef.current = null;
-      if (event.pointerId === steerPointerRef.current?.id) steerPointerRef.current = null;
+      netPressesRef.current.delete(event.pointerId);
+      cancelPointers(event.pointerId);
       if (phaseRef.current === "fight") return;
       if (event.pointerId !== castPointerRef.current) return;
       resetToIdle(castHint("cancelled"));
@@ -2058,13 +2119,13 @@ export function useFishingGame(
       keepGroundbait(scattered);
       return ` ${t("Its thrashing scattered the feeders off the swim: none take for the next {n} casts, and it needs building up again.", { n: SPOOKED_SWIM_CASTS })}`;
     };
-    const loop = (now: number) => {
+    const loop = (frameTime: number) => {
       frame = requestAnimationFrame(loop);
       try {
-        const dt = last ? Math.min(0.05, (now - last) / 1000) : 0;
-        last = now;
-        if (holdingRef.current && phaseRef.current === "casting") {
-          powerRef.current = Math.min(1, Math.max(0, (now - holdStartRef.current) / 900));
+        let dt = last ? Math.min(0.05, (frameTime - last) / 1000) : 0;
+        last = frameTime;
+        if (phaseRef.current === "casting") {
+          powerRef.current = Math.min(1, Math.max(0, (frameTime - holdStartRef.current) / 900));
         }
         const surface = surfaceRef.current;
         // The charge is read from the ref by the meter and the scene; the page itself doesn't re-render for it.
@@ -2088,13 +2149,31 @@ export function useFishingGame(
         fightInput.reeling = false;
         fightInput.steer = 0;
         if (phaseRef.current === "fight" && runtime && current && !current.underpowered) {
+          const clock = fightClockRef.current;
+          if (document.visibilityState === "hidden") return;
+          let now = frameTime - clock.skipped;
+          if (clock.paused) {
+            clock.skipped = frameTime - clock.last;
+            clock.paused = false;
+            // Only a fresh strike at the net needs a step on the frozen frame.
+            if (!runtime.sim.netting) return;
+            now = clock.last;
+            dt = 0;
+          }
+          clock.last = now;
+          const netStrike = runtime.sim.netting && netPressesRef.current.size > 0;
+          if (netStrike) {
+            netPressesRef.current.clear();
+            runtime.releaseReel();
+            reelLatchRef.current = true;
+          }
           const reeling =
             settings.reelMode === "toggle" ? reelLatchRef.current : reelKeyRef.current || reelPointerRef.current !== null;
           fightInput.reeling = reeling;
           const keys = steerKeysRef.current;
           const steer: Steer = steerPointerRef.current?.side ?? (keys.left === keys.right ? 0 : keys.left ? -1 : 1);
           fightInput.steer = steer;
-          const result = current.bitThrough ? "snapped" : runtime.step(now, dt, reeling, steer, settings.drag);
+          const result = current.bitThrough ? "snapped" : runtime.step(now, dt, netStrike || reeling, steer, settings.drag);
           const sim = runtime.sim;
           // Left to flutter on a slack line out past halfway, the small fish draws the hunter in. Only its calm spells count,
           // since easing off for a run is no pause, and a pump of the reel starts the pause again.
@@ -2360,7 +2439,7 @@ export function useFishingGame(
       } catch (error) {
         console.error(error);
         clearTimers();
-        holdingRef.current = false;
+        castKeyRef.current = false;
         castPointerRef.current = null;
         powerRef.current = 0;
         clearFight();
@@ -2721,7 +2800,7 @@ export function useFishingGame(
     lurking,
     lurkerCloseInMs,
     follow,
-    strikeWindowMs,
+    strikeWindow,
     hotspot,
     frenzy,
     sim: simRef,

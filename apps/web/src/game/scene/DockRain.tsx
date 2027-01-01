@@ -19,13 +19,18 @@ export function DockRain({ light }: { light: number }) {
   const splashes = useRef<THREE.InstancedMesh>(null);
   const scratch = useMemo(() => new THREE.Object3D(), []);
   const sheenGeo = useMemo(() => new THREE.PlaneGeometry(SHEEN_WIDTH, DOCK_PLANKS.maxZ - DOCK_PLANKS.minZ - 0.3), []);
-  const ringGeo = useMemo(() => new THREE.RingGeometry(0.7, 1, 16), []);
+  const ringGeo = useMemo(() => {
+    const geometry = new THREE.RingGeometry(0.7, 1, 16);
+    const colors = new THREE.InstancedBufferAttribute(new Float32Array(DOCK_DROPS * 4).fill(1), 4);
+    geometry.setAttribute("color", colors.setUsage(THREE.DynamicDrawUsage));
+    return geometry;
+  }, []);
   const sheenMat = useMemo(
     () => new THREE.MeshBasicMaterial({ color: SHEEN_COLOR, transparent: true, opacity: SHEEN_PEAK, depthWrite: false, toneMapped: false, blending: THREE.AdditiveBlending }),
     [],
   );
   const ringMat = useMemo(
-    () => new THREE.MeshBasicMaterial({ color: SPLASH_COLOR, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, forceSinglePass: true }),
+    () => new THREE.MeshBasicMaterial({ color: SPLASH_COLOR, vertexColors: true, transparent: true, opacity: 0.5, depthWrite: false, toneMapped: false, side: THREE.DoubleSide, forceSinglePass: true }),
     [],
   );
   useEffect(() => {
@@ -52,6 +57,7 @@ export function DockRain({ light }: { light: number }) {
       return;
     }
     const stride = settings.particles === "lite" ? 2 : 1;
+    const colors = ringGeo.getAttribute("color");
     let slot = 0;
     for (let i = 0; i < DOCK_DROPS; i += stride) {
       const drop = dockDrop(i, t);
@@ -60,10 +66,12 @@ export function DockRain({ light }: { light: number }) {
       scratch.rotation.set(-Math.PI / 2, 0, 0);
       scratch.scale.setScalar(0.03 + drop.age * 0.09);
       scratch.updateMatrix();
+      colors.setW(slot, 1 - THREE.MathUtils.smoothstep(drop.age, 0.6, 1));
       mesh.setMatrixAt(slot++, scratch.matrix);
     }
     mesh.count = slot;
     mesh.instanceMatrix.needsUpdate = true;
+    colors.needsUpdate = true;
   });
   return (
     <>

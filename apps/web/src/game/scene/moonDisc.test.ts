@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
-import { MOON_ROAD_GLINTS, MOON_ROAD_MIN, moonAlpha, moonRoad, moonRoadGlints } from "./moonDisc";
+import { MOON_ROAD_FAR, MOON_ROAD_NEAR } from "./glintRoad";
+import { MOON_GLINTS, MOON_ROAD_GLINTS, MOON_ROAD_MIN, moonAlpha, moonRoad } from "./moonDisc";
 
 const size = 32;
 const at = (alpha: Float32Array, col: number, row: number) => alpha[row * size + col]!;
@@ -35,13 +36,16 @@ describe("moon road", () => {
 });
 
 describe("moon road glints", () => {
-  it("run from the dock toward the moon and stay on the water", () => {
-    const all = moonRoadGlints({ x: 0, z: 6.8 }, [-28, 30, -50], () => true);
-    expect(all).toHaveLength(MOON_ROAD_GLINTS);
-    // Farther glints sit farther toward the moon: up the lake and to the left.
-    expect(all.at(-1)!.z).toBeLessThan(all[0]!.z);
-    expect(all.at(-1)!.x).toBeLessThan(all[0]!.x);
-    const wet = moonRoadGlints({ x: 0, z: 6.8 }, [-28, 30, -50], (_x, z) => z > -5);
-    expect(wet.every((glint) => glint.z > -5)).toBe(true);
+  it("varies spacing and length while keeping one glint per interval", () => {
+    expect(MOON_GLINTS).toHaveLength(MOON_ROAD_GLINTS);
+    const interval = (MOON_ROAD_FAR - MOON_ROAD_NEAR) / MOON_ROAD_GLINTS;
+    MOON_GLINTS.forEach(({ dist }, i) => {
+      expect(Math.floor((dist - MOON_ROAD_NEAR) / interval)).toBe(i);
+    });
+    const gaps = MOON_GLINTS.slice(1).map(({ dist }, i) => dist - MOON_GLINTS[i]!.dist);
+    expect(Math.min(...gaps)).toBeGreaterThan(0);
+    expect(Math.max(...gaps)).toBeGreaterThan(2 * Math.min(...gaps));
+    const lengths = MOON_GLINTS.map(({ scale }) => scale);
+    expect(Math.max(...lengths)).toBeGreaterThan(3 * Math.min(...lengths));
   });
 });

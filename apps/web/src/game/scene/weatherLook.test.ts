@@ -28,6 +28,25 @@ function saturation(color: string) {
 }
 
 describe("weather look", () => {
+  it("mixes a little of the current fog into distant hills only by daylight", () => {
+    for (const sky of DAILY_SKIES) {
+      for (const hour of LAKE_HOURS) {
+        const { hillLight, fog } = weatherLook(hour, sky);
+        const haze = 1 - hillLight.color.r;
+        if (hour === "night") expect(haze).toBe(0);
+        else {
+          expect(haze).toBeGreaterThan(0);
+          expect(haze).toBeLessThan(0.2);
+        }
+        const air = new THREE.Color(fog);
+        for (const channel of ["r", "g", "b"] as const) {
+          expect(hillLight.color[channel]).toBeCloseTo(1 - haze);
+          expect(hillLight.emissive[channel]).toBeCloseTo(air[channel] * haze, 6);
+        }
+      }
+    }
+  });
+
   it("keeps each hour's own look on a clear day", () => {
     for (const hour of LAKE_HOURS) {
       const look = weatherLook(hour, "clear");

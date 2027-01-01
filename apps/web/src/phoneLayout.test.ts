@@ -162,20 +162,46 @@ describe("the keys card on a phone", () => {
   });
 });
 
-describe("a fight on a phone held sideways with larger text", () => {
+describe("a fight on a phone held sideways at any text size", () => {
   const from = css.indexOf("@media (pointer: coarse) and (max-height: 500px) {");
   const block = css.slice(from, css.indexOf("\n}\n", from));
 
-  it("drops the card's hold-and-release line and the bar's status chips, so the card stays under the bar", () => {
-    expect(from).toBeGreaterThan(-1);
+  it("keeps the meters at the top left for either hand", () => {
+    const card = /\n  \.fight-bar \{([^}]*)\}/.exec(block)?.[1];
+    expect(card).toContain("top: max(1px, env(safe-area-inset-top));");
+    expect(card).toContain("bottom: auto;");
+    expect(card).toContain("display: grid;");
+    expect(card).toContain("left: max(8px, env(safe-area-inset-left));");
+    expect(card).toContain("right: max(8px, env(safe-area-inset-right));");
+    expect(block).toMatch(/\.fight-bar :is\(\.fight-label, \.bar\) \{[^}]*grid-column: 1;/);
     expect(block).toContain('html[data-text-size] .hud:has(+ .scene-wrap[data-phase="fight"]) :is(.hour-chip, .sky-chip, .level-chip, .points-chip),');
+    expect(block).not.toContain('html[data-hand="left"] .fight-bar');
+    expect(block).toMatch(/\.hud:has\(\+ \.scene-wrap\[data-phase="fight"\]\) \{\n    visibility: hidden;/);
   });
 
-  it("puts the card on the side away from the Reel button, clear of the fight in the middle", () => {
-    expect(block).toMatch(/\n  \.fight-bar \{\n    bottom: calc\(96px \+ env\(safe-area-inset-bottom\)\);\n    left: 8px;\n    width: min\(320px, calc\(32vw \/ var\(--text-zoom, 1\)\)\);/);
-    expect(block).toMatch(/\.hud:has\(\+ \.scene-wrap\[data-phase="fight"\]\) \{\n    visibility: hidden;/);
-    expect(block).toMatch(/html\[data-hand="left"\] \.fight-bar \{\n    right: 8px;\n    left: auto;/);
+  it("keeps long labels from floating over the meters and shows risks even during a hookset note", () => {
+    expect(block).toMatch(/\.fight-label \{[^}]*display: flex;/);
+    expect(block).toMatch(/\.scene-wrap\[data-phase="fight"\] \.fight-bar \.fight-risk \{[^}]*display: inline;/);
+    expect(block).toMatch(/\.fight-steer \{[^}]*grid-area: 3 \/ 2 \/ 5;/);
     expect(block).toContain(".fight-bar :is(.fight-controls, .fight-clean, .fight-habit),");
+  });
+
+  it("puts the drag beside the name and leaves room by the guide without steering on narrow phones", () => {
+    const start = css.indexOf("@media (pointer: coarse) and (max-height: 500px) and (max-width: 760px) {");
+    const narrow = css.slice(start, css.indexOf("\n}\n", start));
+    expect(narrow).toContain("grid-template-columns: 36fr 32fr 18fr 14fr;");
+    expect(narrow).toMatch(/:has\(\.fight-steer\[data-call="calm"\]\) \.fight-status \{[^}]*grid-row: 1 \/ 5;/);
+    expect(narrow).toMatch(/\.fight-bar header \{[^}]*grid-area: 1 \/ 3 \/ 5;/);
+    expect(narrow).toMatch(/\.fight-bar \.fight-drag \{[^}]*grid-area: 1 \/ 4 \/ 5;/);
+    expect(narrow).toMatch(/\.fight-bar \.bar \{[^}]*height: 7px;/);
+    expect(narrow).toMatch(/:not\(:has\(\.steer-buttons\)\) \.walkthrough \{[^}]*right: 34%;/);
+  });
+
+  it("keeps the first fight's guide and Skip together at the bottom", () => {
+    const guide = /\.scene-wrap\[data-phase="fight"\] \.walkthrough \{([^}]*)\}/.exec(block)?.[1];
+    expect(guide).toContain("bottom: max(2px, env(safe-area-inset-bottom));");
+    expect(guide).toContain("grid-template-columns: 1fr auto;");
+    expect(block).not.toContain(":is(.walkthrough, .stance-chip)");
   });
 });
 

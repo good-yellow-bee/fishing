@@ -1,5 +1,6 @@
 import * as THREE from "three";
 import { moonSpan } from "@stillwater/shared";
+import { MOON_ROAD_FAR, MOON_ROAD_NEAR } from "./glintRoad";
 
 /** The unlit side still shows faintly against the night, as earthshine. */
 const EARTHSHINE = 0.1;
@@ -52,8 +53,6 @@ export function moonRoad(night: boolean, clear: boolean, light: number): number 
   return Math.min(1, light);
 }
 
-export type RoadGlint = { x: number; z: number; scale: number; band: number };
-
 /** Glints in the moon's road, and how many shimmer bands they split into. */
 export const MOON_ROAD_GLINTS = 48;
 export const MOON_ROAD_BANDS = 3;
@@ -63,25 +62,13 @@ function unit(i: number) {
   return s - Math.floor(s);
 }
 
-/**
- * The glints of the moon's road: a strip from the eye (`from`, on the water plane) toward the
- * moon disc, between `near` and `far` meters out, widening with distance, kept to open water (`onWater`).
- */
-export function moonRoadGlints(
-  from: { x: number; z: number },
-  disc: readonly [number, number, number],
-  onWater: (x: number, z: number) => boolean,
-  near = 3,
-  far = 24,
-): RoadGlint[] {
-  const dx = disc[0] - from.x;
-  const dz = disc[2] - from.z;
-  const len = Math.hypot(dx, dz) || 1;
-  const ux = dx / len;
-  const uz = dz / len;
-  return Array.from({ length: MOON_ROAD_GLINTS }, (_, i) => {
-    const dist = near + (i / (MOON_ROAD_GLINTS - 1)) * (far - near);
-    const side = (unit(i + 3) - 0.5) * (0.6 + dist * 0.12);
-    return { x: from.x + ux * dist - uz * side, z: from.z + uz * dist + ux * side, scale: 0.4 + unit(i + 17) * 0.6, band: i % MOON_ROAD_BANDS };
-  }).filter((glint) => onWater(glint.x, glint.z));
-}
+export const MOON_GLINTS = Array.from({ length: MOON_ROAD_GLINTS }, (_, i) => {
+  const dist = MOON_ROAD_NEAR + ((i + unit(i + 131)) / MOON_ROAD_GLINTS) * (MOON_ROAD_FAR - MOON_ROAD_NEAR);
+  return {
+    dist,
+    side: (unit(i + 3) - 0.5) * (1.1 + dist * 0.14),
+    scale: 0.22 + unit(i + 97) ** 1.5 * 0.65,
+    tilt: (unit(i + 71) - 0.5) * 0.26,
+    band: i % MOON_ROAD_BANDS,
+  };
+});

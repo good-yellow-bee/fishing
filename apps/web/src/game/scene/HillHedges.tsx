@@ -2,6 +2,7 @@ import { useEffect, useLayoutEffect, useMemo } from "react";
 import * as THREE from "three";
 import type { LakeHour, LakeSeason } from "@stillwater/shared";
 import { BUSH, hedgeBushes, hedgeColor, type Bush } from "./hedgeRows";
+import type { WeatherLook } from "./LakeWorld";
 import { toonRamp } from "./toon";
 
 /**
@@ -51,12 +52,14 @@ export function paintHedges(shape: THREE.BufferGeometry, bushes: readonly Bush[]
 }
 
 /** The hedgerows across the upper hills (hedgeRows.ts): one draw. */
-export function HillHedges({ season, hour }: { season: LakeSeason; hour: LakeHour }) {
+export function HillHedges({ season, hour, light }: { season: LakeSeason; hour: LakeHour; light: WeatherLook["hillLight"] }) {
   const bushes = useMemo(() => hedgeBushes(), []);
   const shape = useMemo(() => hedgeShape(bushes), [bushes]);
-  const material = useMemo(() => new THREE.MeshToonMaterial({ color: "#ffffff", vertexColors: true, gradientMap: toonRamp() }), []);
   useLayoutEffect(() => paintHedges(shape, bushes, season, hour), [shape, bushes, season, hour]);
   useEffect(() => () => shape.dispose(), [shape]);
-  useEffect(() => () => material.dispose(), [material]);
-  return <mesh name="hill-hedges" geometry={shape} material={material} />;
+  return (
+    <mesh name="hill-hedges" geometry={shape}>
+      <meshToonMaterial {...light} emissiveIntensity={1.3} vertexColors gradientMap={toonRamp()} />
+    </mesh>
+  );
 }

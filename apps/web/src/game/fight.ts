@@ -30,6 +30,8 @@ export type FightSim = {
   tension: number;
   surge: SurgeState;
   jump?: boolean;
+  /** Time from the first active frame and time left in the leap, roll or head shake, excluding pauses. */
+  motion?: { ageMs: number; remainingMs: number };
   stamina: number;
   runSide: -1 | 1;
   turning?: boolean;
@@ -176,6 +178,7 @@ export const JUMP_GRACE_SEC = 0.15;
 export type FightRuntime = {
   sim: FightSim;
   performance: FightPerformance;
+  releaseReel(): void;
   step(nowMs: number, dtSec: number, reeling: boolean, steer?: Steer, drag?: Drag): FightOutcome;
 };
 
@@ -665,6 +668,7 @@ export function makeFight(
   let nextAt: number | null = null;
   let graceUntil = -Infinity;
   let jumpAge = 0;
+  let motionStart = 0;
   let lastRunDone = false;
   /** A trophy-sized fish sees the net twice. */
   let lastRunsLeft = isTrophyWeight(species, weight) ? 2 : 1;
@@ -904,6 +908,14 @@ export function makeFight(
 
     const wasShaking = sim.shake === true;
     sim.shake = sim.surge === 0 && nowMs >= shakeAt && nowMs < shakeAt + SHAKE_MS;
+    if (sim.shake || (sim.surge === 2 && (sim.jump || sim.roll))) {
+      if (!sim.motion) {
+        motionStart = nowMs;
+        sim.motion = { ageMs: 0, remainingMs: 0 };
+      }
+      sim.motion.ageMs = nowMs - motionStart;
+      sim.motion.remainingMs = (sim.shake ? shakeAt + SHAKE_MS : nextAt) - nowMs;
+    } else if (sim.motion) delete sim.motion;
     if (wasShaking && !sim.shake) {
       if (!heldThroughShake) performance.easedShakes = (performance.easedShakes ?? 0) + 1;
       heldThroughShake = false;
@@ -1025,6 +1037,7 @@ export function makeFight(
       sim.line = 0;
       sim.surge = 0;
       // Whatever it was doing ends at the net.
+      delete sim.motion;
       for (const flag of ["jump", "roll", "lastRun", "encore", "charge", "firstRun", "tailWalk", "tearing", "sulk", "lifting", "weeded", "wrapped", "shake", "headTurned", "diving", "rocky", "turning", "darted", "downstream", "withRun", "secondWind", "weedBall"] as const) delete sim[flag];
       tearSec = 0;
       sim.netting = true;
@@ -1049,5 +1062,10 @@ export function makeFight(
     return "fighting";
   };
 
-  return { sim, performance, step };
+  return {
+    sim, performance, step,
+    releaseReel() {
+      wasReeling = false;
+    },
+  };
 }

@@ -27,6 +27,14 @@ export function foamLanesAmount(windSpeed: number) {
 
 export type FoamDash = { points: { x: number; z: number }[]; width: number; alpha: number };
 
+/** Keep the tips faintly visible as they still count as feeding water. */
+export function foamPointAlpha(dash: FoamDash, i: number) {
+  const last = dash.points.length - 1;
+  const fade = Math.min(3, Math.floor(last / 2));
+  const core = Math.min(1, Math.min(i, last - i) / fade);
+  return dash.alpha * (0.18 + 0.82 * core) * (0.84 + 0.16 * seeded(i, dash.width));
+}
+
 /**
  * Wind lanes: thin streaks of foam lying in long parallel lines down the wind, the way a stiff
  * breeze rakes the scum from broken crests into rows. Each lane is broken into dashes, longer and
