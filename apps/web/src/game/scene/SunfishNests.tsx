@@ -5,7 +5,7 @@ import { DecalGeometry } from "three/examples/jsm/geometries/DecalGeometry.js";
 import { LAKE_CENTER_Z } from "@stillwater/shared";
 import { mergeParts } from "./mergeParts";
 import { BASS_BEDS, STRAY_FAR, bassSpot, straySpot } from "./bassBeds";
-import { guardSpot, sunfishNests, type Nest } from "./sunfishNests";
+import { guardSpot, sunfishNests, type Nest } from "./sunfishNestsModel";
 import { useReducedMotion } from "./reducedMotion";
 import { toonRamp } from "./toon";
 import { bedHeight } from "./water";
@@ -74,7 +74,7 @@ export function guardHeight(bed: THREE.BufferGeometry, nest: Nest) {
 
 /**
  * Sunfish nests in the shallows either side of the dock in late spring and summer: pale round beds
- * fanned in the sand, each with its guard hovering over it (sunfishNests.ts). In spring (`bass`) the
+ * fanned in the sand, each with its guard hovering over it (sunfishNestsModel.ts). In spring (`bass`) the
  * bass guard their wider beds among them too, facing off the sunfish that stray near (bassBeds.ts).
  * Two draws in all.
  */

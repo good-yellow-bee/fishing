@@ -1,5 +1,5 @@
 import { assert, describe, expect, it } from "vitest";
-import { WAKE_SPREAD, speedOf, wakeLook } from "./boatWake";
+import { WAKE_SPREAD, speedOf, wakeLook } from "./boatWakeModel";
 import { wakeGeometry } from "./BoatWake.tsx";
 import { canoeAt } from "./canoeTrip";
 import { LEG_SEC, sailAt } from "./sailingTrip";

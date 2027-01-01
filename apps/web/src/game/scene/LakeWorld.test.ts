@@ -11,7 +11,7 @@ import {
 } from "./bankWalk.ts";
 import { LAKE_CENTER_Z } from "@stillwater/shared";
 import { BASS_BEDS, bassSpot, straySpot } from "./bassBeds";
-import { guardSpot, sunfishNests } from "./sunfishNests";
+import { guardSpot, sunfishNests } from "./sunfishNestsModel";
 import { guardHeight, nestSandGeometry } from "./SunfishNests.tsx";
 import { addWaterRim, makeBedSurface, bankPlankMatrix, causticLight, pierPlankColor, pierPlankMatrix, placeBankPlanks, placeHills, placePierPlanks, placeSunGlints } from "./LakeWorld.tsx";
 import { glitterOnWater } from "./water";
