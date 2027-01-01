@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { act } from "react";
-import { createRoot } from "react-dom/client";
+import { createRoot, type Root } from "react-dom/client";
 import { MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { CatchEntry } from "@stillwater/shared";
@@ -29,7 +29,10 @@ const fish = (id: string, spotId: string, day: number, species = "Roach", lure =
 const spots = [spot("own", "Own Lake"), spot("blank", "  "), spot("bare", "")];
 const catches = [fish("1", "blank", 2), fish("2", "blank", 3), fish("3", "blank", 4), fish("4", "bare", 5), fish("5", "bare", 6), fish("6", "own", 7)];
 
+let root: Root;
+
 afterEach(() => {
+  act(() => root.unmount());
   vi.useRealTimers();
   vi.unstubAllGlobals();
   document.body.innerHTML = "";
@@ -44,8 +47,9 @@ const draw = async (url: string) => {
   stored.set(LOGBOOK_STORAGE_KEY, JSON.stringify({ spots, trips: [], catches }));
   const box = document.createElement("div");
   document.body.append(box);
+  root = createRoot(box);
   await act(async () => {
-    createRoot(box).render(
+    root.render(
       <MemoryRouter initialEntries={[url]}>
         <LogbookProvider>
           <Routes>

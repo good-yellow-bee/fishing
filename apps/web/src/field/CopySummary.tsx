@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { t } from "../i18n";
 import { downloadFile } from "./download";
 
@@ -34,32 +34,44 @@ export function CopySummary({
   saved?: string;
 }) {
   const [said, setSaid] = useState("");
-  const say = (message: string) => {
-    // Emptied first, so a second copy is announced again rather than left as the same words.
-    setSaid("");
-    setTimeout(() => setSaid(message), 100);
+  const timer = useRef<number>(undefined);
+  const attempt = useRef(0);
+  const cancelAnnouncement = () => {
+    attempt.current++;
+    window.clearTimeout(timer.current);
   };
+  useEffect(() => cancelAnnouncement, []);
+
   const copy = async () => {
+    cancelAnnouncement();
+    const current = attempt.current;
+    // Empty the live region so a second copy of the same words is announced again.
+    setSaid("");
     const summary = text();
+    let message: string;
     try {
       await navigator.clipboard.writeText(summary);
-      say(copied ?? t("Summary copied."));
+      message = copied ?? t("Summary copied.");
     } catch {
+      if (current !== attempt.current) return;
       downloadFile(summary, "text/plain;charset=utf-8", file);
-      say(saved ?? t("The summary was downloaded instead."));
+      message = saved ?? t("The summary was downloaded instead.");
     }
+    if (current !== attempt.current) return;
+    timer.current = window.setTimeout(() => setSaid(message), 100);
   };
   const canShare = typeof navigator !== "undefined" && typeof navigator.share === "function";
   const share = async () => {
+    const current = attempt.current;
     const summary = text();
     const picture = photo ? photoFile(photo, file.replace(/\.txt$/, "")) : null;
     const withPhoto = picture && navigator.canShare?.({ files: [picture] }) ? { files: [picture] } : {};
     try {
       await navigator.share({ text: summary, ...withPhoto });
     } catch (error) {
-      // Closing the share sheet is not a failure; anything else falls back to copying.
+      // Closing the share sheet is not a failure.
       if (error instanceof DOMException && error.name === "AbortError") return;
-      await copy();
+      if (current === attempt.current) await copy();
     }
   };
   return (
